@@ -8,16 +8,23 @@ Describe a Minecraft server network in Git and deploy it
 Usage: mcnet[EXE] [OPTIONS] <COMMAND>
 
 Commands:
-  version  Show the version and build information
-  help     Print this message or the help of the given subcommand(s)
+  init      Create the folders and files of a new network
+  server    Add, import or remove servers
+  rules     Regenerate or explain the rules of a server
+  validate  Check the network without changing it
+  version   Show the version and build information
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
-      --json          Print one JSON report on stdout and nothing else
-  -q, --quiet         Show only errors
-  -v, --verbose       Also show info items and full lists
-      --color <WHEN>  When to use colour [default: auto] [possible values: auto, always, never]
-  -h, --help          Print help (see more with '--help')
-  -V, --version       Print version
+      --network <FOLDER>  The network folder [default: searched upwards from the current folder]
+      --env <FILE>        The .env file to use instead of the network's
+      --dry-run           Report the changes without making them
+      --json              Print one JSON report on stdout and nothing else
+  -q, --quiet             Show only errors
+  -v, --verbose           Also show info items and full lists
+      --color <WHEN>      When to use colour [default: auto] [possible values: auto, always, never]
+  -h, --help              Print help (see more with '--help')
+  -V, --version           Print version
 
 $ mcnet unknown
 ? 2

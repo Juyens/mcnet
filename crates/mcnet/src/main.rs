@@ -3,6 +3,7 @@
 
 mod cli;
 mod commands;
+mod prompt;
 mod render;
 
 use std::process::ExitCode;
@@ -15,7 +16,7 @@ use crate::commands::Output;
 fn main() -> ExitCode {
     let app = App::parse();
     let options = render::Options::from(&app.global);
-    let output = commands::run(&app.command).unwrap_or_else(|error| Output {
+    let output = commands::run(&app.command, &app.global).unwrap_or_else(|error| Output {
         report: render::failure(app.command.name(), &error),
         stdout: String::new(),
     });

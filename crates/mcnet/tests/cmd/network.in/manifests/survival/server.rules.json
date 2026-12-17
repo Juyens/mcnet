@@ -1,0 +1,12 @@
+{
+  "$schema": "../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "config/**", "to": "git" },
+    { "path": "logs/**", "to": "ignore" },
+    { "path": "server.properties", "to": "git" }
+  ],
+  "secrets": [
+    { "file": "server.properties", "key": "rcon.password", "env": "SURVIVAL_RCON_PASSWORD" }
+  ]
+}
