@@ -68,7 +68,15 @@ fn sync_rules(fixture: &Fixture) {
 }
 
 fn run(fixture: &Fixture) -> Report {
-    validate(&fixture.network, &ValidateRequest { server: None }).unwrap()
+    validate(
+        &fixture.network,
+        &ValidateRequest {
+            server: None,
+            bucket: false,
+        },
+        None,
+    )
+    .unwrap()
 }
 
 /// The items that are not `info`, as `(level, code, path)`.
@@ -392,7 +400,9 @@ fn one_server_skips_the_network_checks() {
         &fixture.network,
         &ValidateRequest {
             server: Some(survival),
+            bucket: false,
         },
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -403,7 +413,9 @@ fn one_server_skips_the_network_checks() {
         &fixture.network,
         &ValidateRequest {
             server: Some("hub".parse().unwrap()),
+            bucket: false,
         },
+        None,
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "there is no server hub");

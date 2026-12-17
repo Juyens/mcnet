@@ -53,6 +53,12 @@ pub enum Code {
     JarHashMismatch,
     /// A pinned jar that is not there.
     JarMissing,
+    /// A pinned jar the bucket does not have.
+    JarNotInBucket,
+    /// An unused jar `prune` keeps because it was uploaded recently.
+    JarYoung,
+    /// A source of jars that failed or gave the wrong bytes.
+    SourceFailed,
     /// A rule that matches no file.
     RuleUnused,
     /// A rule that never decides anything because an earlier one matches
@@ -94,6 +100,10 @@ pub enum Code {
     Unpin,
     /// A server started by `mcnet run`.
     Run,
+    /// A jar uploaded to the bucket.
+    Upload,
+    /// A pinned file put in place.
+    Fetch,
     /// A file changed.
     Update,
     /// A file written.
@@ -110,6 +120,9 @@ impl Code {
             Code::SecretMissing => "secret-missing",
             Code::JarHashMismatch => "jar-hash-mismatch",
             Code::JarMissing => "jar-missing",
+            Code::JarNotInBucket => "jar-not-in-bucket",
+            Code::JarYoung => "jar-young",
+            Code::SourceFailed => "source-failed",
             Code::RuleUnused => "rule-unused",
             Code::RuleShadowed => "rule-shadowed",
             Code::InvalidFile => "invalid-file",
@@ -130,6 +143,8 @@ impl Code {
             Code::Pin => "pin",
             Code::Unpin => "unpin",
             Code::Run => "run",
+            Code::Upload => "upload",
+            Code::Fetch => "fetch",
             Code::Update => "update",
             Code::Write => "write",
         }
@@ -146,6 +161,8 @@ impl Code {
             Code::Pin => ("Pinned", "Would pin"),
             Code::Unpin => ("Unpinned", "Would unpin"),
             Code::Run => ("Running", "Would run"),
+            Code::Upload => ("Uploaded", "Would upload"),
+            Code::Fetch => ("Fetched", "Would fetch"),
             Code::Update => ("Updated", "Would update"),
             Code::Write => ("Wrote", "Would write"),
             _ => return None,
@@ -392,6 +409,9 @@ mod tests {
             Code::SecretMissing,
             Code::JarHashMismatch,
             Code::JarMissing,
+            Code::JarNotInBucket,
+            Code::JarYoung,
+            Code::SourceFailed,
             Code::RuleUnused,
             Code::RuleShadowed,
             Code::InvalidFile,
@@ -412,6 +432,8 @@ mod tests {
             Code::Pin,
             Code::Unpin,
             Code::Run,
+            Code::Upload,
+            Code::Fetch,
             Code::Update,
             Code::Write,
         ] {
@@ -427,6 +449,8 @@ mod tests {
                         | Code::Pin
                         | Code::Unpin
                         | Code::Run
+                        | Code::Upload
+                        | Code::Fetch
                         | Code::Update
                         | Code::Write
                 )

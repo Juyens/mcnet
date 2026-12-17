@@ -8,8 +8,8 @@ Git and which are ignored, and which values are secrets kept out of Git as
 servers in production from that description.
 
 This is the Rust version of mcnet. It is under development: the network,
-its servers, their plugins, their rules and running a server with its
-secrets work; deploying arrives in later stages.
+its servers, their plugins, their rules, running a server with its secrets
+and keeping jars in a bucket work; deploying arrives in later stages.
 
 ## Install
 
@@ -43,7 +43,11 @@ mcnet run --server old-survival -- ./start.sh
 | `rules sync` | Regenerates each server's `.gitignore` from its rules. |
 | `rules explain <path>` | Says which rule decides a file and why. |
 | `run --server <name> -- <command>` | Writes the secret values from the `.env`, runs the command in the server's `files/` folder and puts the `${VARIABLE}` placeholders back when it ends. |
-| `validate` | Checks the network without changing it. |
+| `check [--write]` | Checks access to the jar bucket, writing a test object with `--write`. |
+| `upload` | Uploads the pinned jars the bucket does not have. |
+| `fetch` | Puts missing or changed pinned files in place, from this machine, the bucket or their `url`. |
+| `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
+| `validate [--bucket]` | Checks the network without changing it; `--bucket` also requires every jar to be in the bucket. |
 | `version` | Shows the version and build information. |
 
 Every command takes `--json` (one JSON report on stdout), `--quiet`,
@@ -51,6 +55,19 @@ Every command takes `--json` (one JSON report on stdout), `--quiet`,
 searched upwards from the current folder by default) and `--env <file>`.
 Commands that write take `--dry-run`. Commands that work on servers take
 `--server <name>` or `--all`.
+
+## Bucket
+
+Optional, only for jars, any S3-compatible service such as Cloudflare R2.
+Put these variables in the `.env`; jars are stored as `jars/<sha256>.jar`.
+
+```sh
+MCNET_BUCKET_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+MCNET_BUCKET_NAME=my-jars
+MCNET_BUCKET_ACCESS_KEY_ID=
+MCNET_BUCKET_SECRET_ACCESS_KEY=
+MCNET_BUCKET_REGION=    # optional, "auto" by default
+```
 
 ## Layout
 

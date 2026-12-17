@@ -3,6 +3,7 @@
 //! Problems are report items, never errors: validate goes on after each one
 //! so a single run shows everything to fix.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
@@ -12,18 +13,61 @@ use crate::Error;
 use crate::env::Values;
 use crate::gitignore;
 use crate::jar::{read_descriptor, sha256_file};
-use crate::model::{Destination, Secret, Server, ServerName};
+use crate::model::{Destination, Secret, Server, ServerName, Sha256};
 use crate::network::{
     MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, describe, folders, is_jar,
     is_reserved, layout, walk,
 };
 use crate::report::{Code, Item, Report};
 use crate::secrets::{lookup, placeholder, scan};
+use crate::source::{SourceError, Store};
 
 #[derive(Debug, Clone)]
 pub struct ValidateRequest {
     /// One server, or every server when `None`.
     pub server: Option<ServerName>,
+    /// Require every pinned jar to be in the bucket.
+    pub bucket: bool,
+}
+
+/// The jars of the bucket, listed once and only when a check needs them.
+struct Listing<'a> {
+    store: Option<&'a dyn Store>,
+    jars: OnceCell<Result<BTreeSet<Sha256>, SourceError>>,
+}
+
+impl Listing<'_> {
+    /// `None` without a bucket or when it cannot be listed.
+    fn jars(&self) -> Option<&BTreeSet<Sha256>> {
+        let store = self.store?;
+        self.jars
+            .get_or_init(|| {
+                Ok(store
+                    .list()?
+                    .into_iter()
+                    .map(|object| object.sha256)
+                    .collect())
+            })
+            .as_ref()
+            .ok()
+    }
+
+    /// What to say when listing failed: an error with `--bucket`, a
+    /// warning otherwise.
+    fn report(&self, required: bool, report: &mut Report) {
+        let Some(Err(error)) = self.jars.get() else {
+            return;
+        };
+        let item = if required {
+            Item::error(Code::SourceFailed, error.message.clone())
+        } else {
+            Item::warning(Code::SourceFailed, error.message.clone())
+        };
+        report.push(match &error.help {
+            Some(help) => item.help(help.clone()),
+            None => item,
+        });
+    }
 }
 
 /// The command's own result: the files without a rule, by server and then
@@ -35,7 +79,21 @@ pub struct Validation {
     pub no_rule: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
-pub fn validate(network: &Network, request: &ValidateRequest) -> Result<Report, Error> {
+pub fn validate(
+    network: &Network,
+    request: &ValidateRequest,
+    bucket: Option<&dyn Store>,
+) -> Result<Report, Error> {
+    if request.bucket && bucket.is_none() {
+        return Err(Error::invalid(
+            "no bucket is configured",
+            "set the MCNET_BUCKET_ variables in the .env, or leave out --bucket",
+        ));
+    }
+    let listing = Listing {
+        store: bucket,
+        jars: OnceCell::new(),
+    };
     let mut report = Report::new("validate");
     let mut data = Validation::default();
     let folders_to_check = if let Some(server) = &request.server {
@@ -73,12 +131,15 @@ pub fn validate(network: &Network, request: &ValidateRequest) -> Result<Report, 
             network,
             name: &name,
             env: &env,
+            bucket: &listing,
+            require_bucket: request.bucket,
         };
         if let Some(groups) = checks.run(&mut report, &mut variables)? {
             data.no_rule.insert(name.to_string(), groups);
         }
     }
     env_example(network, &variables, &mut report);
+    listing.report(request.bucket, &mut report);
     report
         .set_data(&data)
         .expect("a validation always serializes");
@@ -89,6 +150,8 @@ struct ServerChecks<'a> {
     network: &'a Network,
     name: &'a ServerName,
     env: &'a Values,
+    bucket: &'a Listing<'a>,
+    require_bucket: bool,
 }
 
 type Groups = BTreeMap<String, Vec<String>>;
@@ -224,7 +287,19 @@ impl ServerChecks<'_> {
         for (path, sha256, has_url) in pins {
             let rel = format!("{files}/{path}");
             if !has_url {
-                without_url.push(rel.clone());
+                without_url.push((rel.clone(), sha256));
+            }
+            if self.require_bucket
+                && self
+                    .bucket
+                    .jars()
+                    .is_some_and(|jars| !jars.contains(sha256))
+            {
+                report.push(
+                    self.item(Item::error(Code::JarNotInBucket, "not in the bucket"))
+                        .path(rel.clone())
+                        .help("upload it with mcnet upload"),
+                );
             }
             if let Err(error) = self.network.check_path(&rel) {
                 self.invalid_file(report, &rel, &error);
@@ -254,20 +329,51 @@ impl ServerChecks<'_> {
                 );
             }
         }
-        if !without_url.is_empty() {
-            report.push(
-                self.item(Item::warning(
-                    Code::JarNoUrl,
-                    format!("{} {} no url", plural(without_url.len(), "pinned file"), if without_url.len() == 1 { "has" } else { "have" }),
-                ))
-                .path(layout::server_file(self.name))
-                .help("without a url they exist only on this machine: add a url, or keep them in a bucket"),
-            );
-            for rel in without_url {
-                report.push(self.item(Item::info(Code::JarNoUrl, "no url")).path(rel));
-            }
-        }
+        self.jars_without_url(without_url, report);
         Ok(())
+    }
+
+    /// Warns about jars that only this machine has: without a url and,
+    /// when a bucket is configured, not in it.
+    fn jars_without_url(&self, mut without_url: Vec<(String, &Sha256)>, report: &mut Report) {
+        if without_url.is_empty() {
+            return;
+        }
+        let listed = self.bucket.jars();
+        if let Some(jars) = listed {
+            without_url.retain(|(_, sha256)| !jars.contains(sha256));
+        }
+        if without_url.is_empty() {
+            return;
+        }
+        let have = if without_url.len() == 1 {
+            "has"
+        } else {
+            "have"
+        };
+        let count = plural(without_url.len(), "pinned file");
+        let (message, help) = if listed.is_some() {
+            (
+                format!("{count} {have} no url and are not in the bucket"),
+                "upload them with mcnet upload, or add a url",
+            )
+        } else {
+            (
+                format!("{count} {have} no url"),
+                "without a url they exist only on this machine: add a url, or keep them in a bucket",
+            )
+        };
+        // With --bucket each missing jar already has its error.
+        if !(self.require_bucket && listed.is_some()) {
+            report.push(
+                self.item(Item::warning(Code::JarNoUrl, message))
+                    .path(layout::server_file(self.name))
+                    .help(help),
+            );
+        }
+        for (rel, _) in without_url {
+            report.push(self.item(Item::info(Code::JarNoUrl, "no url")).path(rel));
+        }
     }
 
     /// Checks the jars in `plugins/`: unpinned, duplicated, or pinned under

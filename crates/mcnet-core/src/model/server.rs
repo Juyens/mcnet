@@ -146,6 +146,21 @@ impl Server {
         &self.runtime
     }
 
+    /// Every pinned file, the runtime first and then the plugins.
+    pub fn pins(&self) -> impl Iterator<Item = Pin> + '_ {
+        let plugins = self.plugins.iter().map(|plugin| Pin {
+            path: plugin
+                .path
+                .as_str()
+                .parse()
+                .expect("a jar path is a relative path"),
+            version: Some(plugin.version.clone()),
+            sha256: plugin.sha256.clone(),
+            url: plugin.url.clone(),
+        });
+        self.runtime.iter().cloned().chain(plugins)
+    }
+
     pub fn plugins(&self) -> &[Plugin] {
         &self.plugins
     }

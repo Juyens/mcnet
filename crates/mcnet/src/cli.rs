@@ -77,10 +77,47 @@ pub enum Command {
     Rules(RulesCommand),
     /// Start a server with its secrets filled in from the .env
     Run(RunArgs),
+    /// Check access to the jar bucket
+    Check {
+        /// Also upload, download and delete a test object
+        #[arg(long)]
+        write: bool,
+    },
+    /// Upload the pinned jars the bucket does not have
+    Upload {
+        #[command(flatten)]
+        servers: ServerSelection,
+        /// Upload again the jars already there
+        #[arg(long, conflicts_with = "skip")]
+        force: bool,
+        /// Leave out jars that are not on this machine instead of failing
+        #[arg(long)]
+        skip: bool,
+    },
+    /// Put in place the pinned files that are missing or changed
+    Fetch {
+        #[command(flatten)]
+        servers: ServerSelection,
+        /// Write even when a world's session.lock is held
+        #[arg(long)]
+        force: bool,
+    },
+    /// Delete from the bucket the jars no server pins
+    Prune {
+        /// Keep jars uploaded more recently than this
+        #[arg(long, value_name = "DAYS", default_value_t = 1)]
+        min_age: u32,
+        /// Delete without asking
+        #[arg(long)]
+        yes: bool,
+    },
     /// Check the network without changing it
     Validate {
         #[command(flatten)]
         servers: ServerSelection,
+        /// Require every pinned jar to be in the bucket
+        #[arg(long)]
+        bucket: bool,
     },
     /// Show the version and build information
     Version,
@@ -227,6 +264,10 @@ impl Command {
             Command::Rules(RulesCommand::Sync { .. }) => "rules sync",
             Command::Rules(RulesCommand::Explain { .. }) => "rules explain",
             Command::Run(_) => "run",
+            Command::Check { .. } => "check",
+            Command::Upload { .. } => "upload",
+            Command::Fetch { .. } => "fetch",
+            Command::Prune { .. } => "prune",
             Command::Validate { .. } => "validate",
             Command::Version => "version",
         }
