@@ -2,6 +2,7 @@
 //! report.
 
 mod init;
+mod plugin;
 mod rules;
 mod server;
 mod validate;
@@ -33,6 +34,7 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
     match command {
         Command::Init { folder } => init::run(folder.as_deref(), global),
         Command::Server(command) => server::run(command, global),
+        Command::Plugin(command) => plugin::run(command, global),
         Command::Rules(command) => rules::run(command, global),
         Command::Validate { servers } => validate::run(servers, global),
         Command::Version => version::run(),

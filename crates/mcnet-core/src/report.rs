@@ -88,6 +88,8 @@ pub enum Code {
     Move,
     /// A jar pinned in `server.json`.
     Pin,
+    /// A pin taken out of `server.json`.
+    Unpin,
     /// A file changed.
     Update,
     /// A file written.
@@ -121,6 +123,7 @@ impl Code {
             Code::Delete => "delete",
             Code::Move => "move",
             Code::Pin => "pin",
+            Code::Unpin => "unpin",
             Code::Update => "update",
             Code::Write => "write",
         }
@@ -135,6 +138,7 @@ impl Code {
             Code::Delete => ("Deleted", "Would delete"),
             Code::Move => ("Moved", "Would move"),
             Code::Pin => ("Pinned", "Would pin"),
+            Code::Unpin => ("Unpinned", "Would unpin"),
             Code::Update => ("Updated", "Would update"),
             Code::Write => ("Wrote", "Would write"),
             _ => return None,
@@ -398,6 +402,7 @@ mod tests {
             Code::Delete,
             Code::Move,
             Code::Pin,
+            Code::Unpin,
             Code::Update,
             Code::Write,
         ] {
@@ -411,6 +416,7 @@ mod tests {
                         | Code::Delete
                         | Code::Move
                         | Code::Pin
+                        | Code::Unpin
                         | Code::Update
                         | Code::Write
                 )

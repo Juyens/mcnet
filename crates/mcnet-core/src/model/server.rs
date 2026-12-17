@@ -150,6 +150,13 @@ impl Server {
         &self.plugins
     }
 
+    /// The same server with other plugins, checked again.
+    pub fn with_plugins(mut self, plugins: Vec<Plugin>) -> Result<Self, FormatError> {
+        self.plugins = plugins;
+        self.check()?;
+        Ok(self)
+    }
+
     /// The plugin with this name, compared without case.
     pub fn plugin(&self, name: &str) -> Option<&Plugin> {
         self.plugins
