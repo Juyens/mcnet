@@ -77,11 +77,14 @@ pub fn emit(output: &Output, options: Options) -> io::Result<()> {
         serde_json::to_writer_pretty(&mut stdout, &output.report)?;
         return writeln!(stdout);
     }
+    // Diagnostics first, so the result (such as "validation passed") is the
+    // last thing on a terminal that shows both streams.
+    let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
+    human(&output.report, options.verbosity, &mut stderr)?;
+    stderr.flush()?;
     let mut stdout = AutoStream::new(io::stdout().lock(), options.color);
     stdout.write_all(output.stdout.as_bytes())?;
-    stdout.flush()?;
-    let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
-    human(&output.report, options.verbosity, &mut stderr)
+    stdout.flush()
 }
 
 /// A report for a command that stopped with an error before it could

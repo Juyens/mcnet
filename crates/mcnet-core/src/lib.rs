@@ -8,8 +8,13 @@
 mod macros;
 
 pub mod error;
+pub mod gitignore;
+pub mod jar;
 pub mod model;
+pub mod network;
+pub mod ops;
 pub mod pattern;
+pub mod plan;
 pub mod report;
 pub mod schema;
 

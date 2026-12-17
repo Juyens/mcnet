@@ -7,8 +7,8 @@ Git and which are ignored, and which values are secrets kept out of Git as
 `${VARIABLE}` placeholders. `mcnet deploy` builds only the requested
 servers in production from that description.
 
-This is the Rust version of mcnet. It is under development: the network
-model and the formats are in place, and the commands arrive stage by stage.
+This is the Rust version of mcnet. It is under development: the network,
+its servers and their rules work; deploying arrives in later stages.
 
 ## Install
 
@@ -19,18 +19,31 @@ cargo install --path crates/mcnet
 ## Example
 
 ```sh
-mcnet version
-mcnet version --json
+mcnet init my-network
+cd my-network
+mcnet server import ../old-survival --runtime paper.jar
+mcnet rules explain plugins/LuckPerms/config.yml --server old-survival
+mcnet validate
 ```
 
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `init [folder]` | Creates the folders and files of a new network. |
+| `server add <name>` | Creates a server with its runtime pinned and empty rules. |
+| `server import <folder>` | Copies an existing server folder in and pins its jars. |
+| `server remove <name>` | Deletes a server and its manifests, after confirmation. |
+| `rules sync` | Regenerates each server's `.gitignore` from its rules. |
+| `rules explain <path>` | Says which rule decides a file and why. |
+| `validate` | Checks the network without changing it. |
 | `version` | Shows the version and build information. |
 
 Every command takes `--json` (one JSON report on stdout), `--quiet`,
-`--verbose` and `--color auto|always|never`.
+`--verbose`, `--color auto|always|never`, `--network <folder>` (the network,
+searched upwards from the current folder by default) and `--env <file>`.
+Commands that write take `--dry-run`. Commands that work on servers take
+`--server <name>` or `--all`.
 
 ## Layout
 

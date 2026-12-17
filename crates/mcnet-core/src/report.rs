@@ -56,6 +56,28 @@ pub enum Code {
     /// A rule that never decides anything because an earlier one matches
     /// all its files.
     RuleShadowed,
+    /// A file that cannot be read or does not follow its format.
+    InvalidFile,
+    /// A manifest the server needs that does not exist.
+    ManifestMissing,
+    /// A manifest that belongs to no server or plugin.
+    ManifestUnused,
+    /// Pinned jars without a url: they exist only on this machine.
+    JarNoUrl,
+    /// A jar in `plugins/` that no pin names.
+    JarUnpinned,
+    /// Two jars in `plugins/` for the same plugin.
+    JarDuplicate,
+    /// A pinned jar whose descriptor names another plugin or version.
+    JarPinMismatch,
+    /// A jar that cannot be read.
+    JarInvalid,
+    /// A declared variable missing from `.env.example`.
+    EnvExampleMissing,
+    /// A root `.gitignore` that lets `.env` or jars into Git.
+    RootGitignore,
+    /// A link inside a server's files, which mcnet does not follow.
+    Link,
     /// A file copied.
     Copy,
     /// A file created.
@@ -83,6 +105,17 @@ impl Code {
             Code::JarMissing => "jar-missing",
             Code::RuleUnused => "rule-unused",
             Code::RuleShadowed => "rule-shadowed",
+            Code::InvalidFile => "invalid-file",
+            Code::ManifestMissing => "manifest-missing",
+            Code::ManifestUnused => "manifest-unused",
+            Code::JarNoUrl => "jar-no-url",
+            Code::JarUnpinned => "jar-unpinned",
+            Code::JarDuplicate => "jar-duplicate",
+            Code::JarPinMismatch => "jar-pin-mismatch",
+            Code::JarInvalid => "jar-invalid",
+            Code::EnvExampleMissing => "env-example-missing",
+            Code::RootGitignore => "root-gitignore",
+            Code::Link => "link",
             Code::Copy => "copy",
             Code::Create => "create",
             Code::Delete => "delete",
@@ -349,6 +382,17 @@ mod tests {
             Code::JarMissing,
             Code::RuleUnused,
             Code::RuleShadowed,
+            Code::InvalidFile,
+            Code::ManifestMissing,
+            Code::ManifestUnused,
+            Code::JarNoUrl,
+            Code::JarUnpinned,
+            Code::JarDuplicate,
+            Code::JarPinMismatch,
+            Code::JarInvalid,
+            Code::EnvExampleMissing,
+            Code::RootGitignore,
+            Code::Link,
             Code::Copy,
             Code::Create,
             Code::Delete,
