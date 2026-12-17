@@ -16,10 +16,8 @@ use crate::commands::Output;
 fn main() -> ExitCode {
     let app = App::parse();
     let options = render::Options::from(&app.global);
-    let output = commands::run(&app.command, &app.global).unwrap_or_else(|error| Output {
-        report: render::failure(app.command.name(), &error),
-        stdout: String::new(),
-    });
+    let output = commands::run(&app.command, &app.global)
+        .unwrap_or_else(|error| Output::report(render::failure(app.command.name(), &error)));
     let ok = output.report.ok();
     if let Err(error) = render::emit(&output, options) {
         // stdout or stderr is closed, for example by a pipe; nothing more
@@ -28,9 +26,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    match (ok, output.code) {
+        (false, _) => ExitCode::FAILURE,
+        (true, None) => ExitCode::SUCCESS,
+        // The code of the server process; one that does not fit is a failure.
+        (true, Some(code)) => u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from),
     }
 }

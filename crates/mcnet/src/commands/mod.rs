@@ -4,6 +4,7 @@
 mod init;
 mod plugin;
 mod rules;
+mod run;
 mod server;
 mod validate;
 mod version;
@@ -18,15 +19,25 @@ use crate::cli::{Command, GlobalOptions};
 pub struct Output {
     pub report: Report,
     pub stdout: String,
+    /// The exit code of a process the command ran, for `mcnet run`.
+    pub code: Option<i32>,
+    /// How many items of the report are already on the screen.
+    pub shown: usize,
 }
 
 impl Output {
-    /// A report with nothing for stdout.
-    pub fn report(report: Report) -> Self {
+    pub fn new(report: Report, stdout: String) -> Self {
         Self {
             report,
-            stdout: String::new(),
+            stdout,
+            code: None,
+            shown: 0,
         }
+    }
+
+    /// A report with nothing for stdout.
+    pub fn report(report: Report) -> Self {
+        Self::new(report, String::new())
     }
 }
 
@@ -36,6 +47,7 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
         Command::Server(command) => server::run(command, global),
         Command::Plugin(command) => plugin::run(command, global),
         Command::Rules(command) => rules::run(command, global),
+        Command::Run(arguments) => run::run(arguments, global),
         Command::Validate { servers } => validate::run(servers, global),
         Command::Version => version::run(),
     }

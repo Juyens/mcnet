@@ -9,14 +9,16 @@ use serde::Serialize;
 
 use super::plural;
 use crate::Error;
+use crate::env::Values;
 use crate::gitignore;
 use crate::jar::{read_descriptor, sha256_file};
-use crate::model::{Destination, Server, ServerName};
+use crate::model::{Destination, Secret, Server, ServerName};
 use crate::network::{
     MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, describe, folders, is_jar,
     is_reserved, layout, walk,
 };
 use crate::report::{Code, Item, Report};
+use crate::secrets::{lookup, placeholder, scan};
 
 #[derive(Debug, Clone)]
 pub struct ValidateRequest {
@@ -44,6 +46,15 @@ pub fn validate(network: &Network, request: &ValidateRequest) -> Result<Report, 
         unused_manifest_folders(network, &mut report)?;
         network.server_folders()?
     };
+    // Values of declared secrets, to find them copied elsewhere. Never shown.
+    let env = Values::load(network.env_file()).unwrap_or_else(|error| {
+        report.push(
+            Item::error(Code::InvalidFile, error.to_string())
+                .path(".env")
+                .help(error.help().unwrap_or_default()),
+        );
+        Values::new()
+    });
     let mut variables = BTreeMap::new();
     for folder in folders_to_check {
         let name: ServerName = match folder.parse() {
@@ -61,6 +72,7 @@ pub fn validate(network: &Network, request: &ValidateRequest) -> Result<Report, 
         let checks = ServerChecks {
             network,
             name: &name,
+            env: &env,
         };
         if let Some(groups) = checks.run(&mut report, &mut variables)? {
             data.no_rule.insert(name.to_string(), groups);
@@ -76,6 +88,7 @@ pub fn validate(network: &Network, request: &ValidateRequest) -> Result<Report, 
 struct ServerChecks<'a> {
     network: &'a Network,
     name: &'a ServerName,
+    env: &'a Values,
 }
 
 type Groups = BTreeMap<String, Vec<String>>;
@@ -109,6 +122,8 @@ impl ServerChecks<'_> {
             return Ok(None);
         }
         self.gitignore(&rules, report);
+        self.declared_secrets(&rules, report)?;
+        self.plaintext_secrets(&rules, report)?;
         Ok(Some(self.files(&server, &rules, report)?))
     }
 
@@ -320,6 +335,122 @@ impl ServerChecks<'_> {
                     ))
                     .path(rel)
                     .help("pin the jar again with mcnet plugin update"),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Each declared secret must be in its file and hold its placeholder.
+    fn declared_secrets(&self, rules: &Rules, report: &mut Report) -> Result<(), Error> {
+        let files_dir = layout::files_dir(self.name);
+        let mut by_file: BTreeMap<&str, Vec<(&Source, &Secret)>> = BTreeMap::new();
+        for (source, secret) in rules.secrets() {
+            by_file
+                .entry(secret.file.as_str())
+                .or_default()
+                .push((source, secret));
+        }
+        for (file, secrets) in by_file {
+            let rel = format!("{files_dir}/{file}");
+            self.network.check_path(&rel)?;
+            let path = self.network.path(&rel);
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    report.push(
+                        self.item(Item::error(
+                            Code::SecretMissing,
+                            "the file of declared secrets does not exist",
+                        ))
+                        .path(rel)
+                        .help(format!(
+                            "create it, or remove its secrets from {}",
+                            secrets[0].0.file
+                        )),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(Error::io("read", &path, error)),
+            };
+            for (source, secret) in secrets {
+                let at = format!("{rel} (key {})", secret.key);
+                let expected = placeholder(secret.env.as_str());
+                match lookup(file, &text, secret.key.as_str()) {
+                    Ok(Some(value)) if value == expected => {}
+                    Ok(Some(_)) => report.push(
+                        self.item(Item::error(
+                            Code::SecretPlaintext,
+                            format!("declared secret holds a value instead of {expected}"),
+                        ))
+                        .path(at)
+                        .help(format!(
+                            "put {expected} back; mcnet run writes the value only while the server runs"
+                        )),
+                    ),
+                    Ok(None) => report.push(
+                        self.item(Item::error(
+                            Code::SecretMissing,
+                            "the declared secret is not in the file",
+                        ))
+                        .path(at)
+                        .help(format!(
+                            "write {}: {expected} in the file, or fix the key in {}",
+                            secret.key, source.file
+                        )),
+                    ),
+                    Err(error) => report.push(
+                        self.item(Item::error(Code::SecretMissing, error.to_string()))
+                            .path(at)
+                            .help(format!("fix the file, or the secret in {}", source.file)),
+                    ),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks for secrets in plain text in the files Git tracks: values
+    /// under keys that name a secret, and the real values of declared
+    /// secrets copied anywhere.
+    fn plaintext_secrets(&self, rules: &Rules, report: &mut Report) -> Result<(), Error> {
+        /// Configuration files are small; a bigger file is data.
+        const MAX_SIZE: u64 = 1 << 20;
+        let files_dir = layout::files_dir(self.name);
+        let known: BTreeSet<String> = rules
+            .secrets()
+            .filter_map(|(_, secret)| self.env.get(secret.env.as_str()))
+            .filter(|value| value.chars().count() >= 4)
+            .map(str::to_owned)
+            .collect();
+        let declared: BTreeSet<(&str, &str)> = rules
+            .secrets()
+            .map(|(_, secret)| (secret.file.as_str(), secret.key.as_str()))
+            .collect();
+        for file in walk(&self.network.path(&files_dir))?.files {
+            if file.size > MAX_SIZE
+                || is_reserved(&file.rel)
+                || !rules
+                    .first_match(&file.rel)
+                    .is_some_and(|found| found.rule.to == Destination::Git)
+            {
+                continue;
+            }
+            let path = self.network.path(&format!("{files_dir}/{}", file.rel));
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for key in scan(&file.rel, &text, &known) {
+                if declared.contains(&(file.rel.as_str(), key.as_str())) {
+                    continue;
+                }
+                report.push(
+                    self.item(Item::error(
+                        Code::SecretPlaintext,
+                        "possible secret in a file tracked by Git",
+                    ))
+                    .path(format!("{files_dir}/{} (key {key})", file.rel))
+                    .help("declare it in secrets and use ${VARIABLE} instead of the value"),
                 );
             }
         }

@@ -3,6 +3,7 @@
 pub mod init;
 pub mod plugin;
 pub mod rules;
+pub mod run;
 pub mod server;
 pub mod validate;
 

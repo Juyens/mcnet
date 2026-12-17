@@ -10,8 +10,8 @@ pub fn run() -> anyhow::Result<Output> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let mut report = Report::new("version");
     report.set_data(&json!({ "version": version, "os": os, "arch": arch }))?;
-    Ok(Output {
+    Ok(Output::new(
         report,
-        stdout: format!("mcnet {version} ({os} {arch})\n"),
-    })
+        format!("mcnet {version} ({os} {arch})\n"),
+    ))
 }

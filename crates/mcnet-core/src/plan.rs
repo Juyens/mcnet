@@ -279,6 +279,12 @@ fn with_source(error: Error, from: &Path) -> Error {
     }
 }
 
+/// Writes `bytes` to `path` through a temporary file and a rename, so an
+/// interrupted write never leaves half a file.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    replace(path, |temp| std::fs::write(temp, bytes))
+}
+
 /// Fills a temporary file next to `target` with `fill`, then renames it
 /// over `target`.
 fn replace(target: &Path, fill: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), Error> {

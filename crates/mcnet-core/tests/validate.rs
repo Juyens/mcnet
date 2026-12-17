@@ -426,3 +426,89 @@ fn root_files_are_checked() {
         Some("RCON_PASSWORD is declared in manifests/survival/server.rules.json but missing")
     );
 }
+
+#[test]
+fn a_declared_secret_must_hold_its_placeholder() {
+    let fixture = fixture();
+    fixture.write(
+        "servers/survival/files/server.properties",
+        "rcon.password=fake-left-value\n",
+    );
+    let item = only(&run(&fixture), Level::Error, Code::SecretPlaintext);
+    assert_eq!(
+        item.path.as_deref(),
+        Some("servers/survival/files/server.properties (key rcon.password)")
+    );
+    assert_eq!(
+        item.message.as_deref(),
+        Some("declared secret holds a value instead of ${RCON_PASSWORD}")
+    );
+}
+
+#[test]
+fn a_declared_secret_must_be_in_its_file() {
+    let fixture = fixture();
+    fixture.write("servers/survival/files/server.properties", "motd=x\n");
+    let item = only(&run(&fixture), Level::Error, Code::SecretMissing);
+    assert_eq!(
+        item.message.as_deref(),
+        Some("the declared secret is not in the file")
+    );
+    std::fs::remove_file(
+        fixture
+            .root()
+            .join("servers/survival/files/server.properties"),
+    )
+    .unwrap();
+    let item = only(&run(&fixture), Level::Error, Code::SecretMissing);
+    assert_eq!(
+        item.path.as_deref(),
+        Some("servers/survival/files/server.properties")
+    );
+}
+
+#[test]
+fn plaintext_secrets_in_git_files_are_errors() {
+    let fixture = fixture();
+    fixture.write(
+        "servers/survival/files/plugins/LuckPerms/config.yml",
+        "data:\n  password: fake-db-pass\n  username: steve\n",
+    );
+    // Ignored files and translations are not looked at.
+    fixture.write(
+        "servers/survival/files/logs/latest.yml",
+        "password: fake-db-pass\n",
+    );
+    fixture.write(
+        "servers/survival/files/plugins/LuckPerms/lang/en.yml",
+        "wrong-password: '&cWrong password'\npassword: fake-message\n",
+    );
+    sync_rules(&fixture);
+    let item = only(&run(&fixture), Level::Error, Code::SecretPlaintext);
+    assert_eq!(
+        item.path.as_deref(),
+        Some("servers/survival/files/plugins/LuckPerms/config.yml (key data.password)")
+    );
+    assert_eq!(
+        item.help.as_deref(),
+        Some("declare it in secrets and use ${VARIABLE} instead of the value")
+    );
+}
+
+#[test]
+fn a_declared_value_copied_elsewhere_is_found() {
+    let fixture = fixture();
+    fixture.write(".env", "RCON_PASSWORD=fake-copied-value\n");
+    fixture.write(
+        "servers/survival/files/plugins/LuckPerms/config.yml",
+        "remote:\n  login: fake-copied-value\n",
+    );
+    let report = run(&fixture);
+    let item = only(&report, Level::Error, Code::SecretPlaintext);
+    assert_eq!(
+        item.path.as_deref(),
+        Some("servers/survival/files/plugins/LuckPerms/config.yml (key remote.login)")
+    );
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("fake-copied-value"));
+}

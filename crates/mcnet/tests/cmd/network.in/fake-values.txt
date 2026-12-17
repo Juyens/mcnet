@@ -1,0 +1,2 @@
+# Fake values for the run snapshots.
+SURVIVAL_RCON_PASSWORD=fake-snapshot-value

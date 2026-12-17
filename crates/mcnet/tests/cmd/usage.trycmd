@@ -12,6 +12,7 @@ Commands:
   server    Add, import or remove servers
   plugin    Add, update or remove the plugins of a server
   rules     Regenerate or explain the rules of a server
+  run       Start a server with its secrets filled in from the .env
   validate  Check the network without changing it
   version   Show the version and build information
   help      Print this message or the help of the given subcommand(s)

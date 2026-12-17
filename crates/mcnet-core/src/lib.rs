@@ -7,9 +7,11 @@
 #[macro_use]
 mod macros;
 
+pub mod env;
 pub mod error;
 pub mod gitignore;
 pub mod jar;
+pub mod lock;
 pub mod model;
 pub mod network;
 pub mod ops;
@@ -18,5 +20,6 @@ pub mod plan;
 pub mod report;
 pub mod resolve;
 pub mod schema;
+pub mod secrets;
 
 pub use error::Error;

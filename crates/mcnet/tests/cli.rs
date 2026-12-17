@@ -140,3 +140,116 @@ fn a_plugin_goes_through_add_update_and_remove() {
     assert!(!root.join("servers/lobby/files/plugins/LP-2.jar").exists());
     assert!(!root.join("manifests/lobby/plugins/LuckPerms.json").exists());
 }
+
+/// Runs mcnet in `dir` and returns its exit code, stdout and stderr.
+fn mcnet_all(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let output = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// A command that prints a file and ends with `code`.
+fn show_and_exit(file: &str, code: u8) -> Vec<String> {
+    if cfg!(windows) {
+        ["cmd", "/c", &format!("type {file} & exit {code}")]
+            .map(str::to_owned)
+            .to_vec()
+    } else {
+        ["sh", "-c", &format!("cat {file}; exit {code}")]
+            .map(str::to_owned)
+            .to_vec()
+    }
+}
+
+#[test]
+fn run_fills_in_secrets_and_passes_the_exit_code_through() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    std::fs::write(
+        root.join("manifests/lobby/server.rules.json"),
+        r#"{ "manifestVersion": 1,
+  "rules": [{ "path": "server.properties", "to": "git" }],
+  "secrets": [{ "file": "server.properties", "key": "rcon.password", "env": "CLI_TEST_RCON" }] }"#,
+    )
+    .unwrap();
+    let properties = "motd=Lobby\nrcon.password=${CLI_TEST_RCON}\n";
+    std::fs::write(
+        root.join("servers/lobby/files/server.properties"),
+        properties,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "CLI_TEST_RCON=fake-cli-value\n").unwrap();
+    std::fs::write(
+        root.join(".env.example"),
+        "# Secret values for mcnet run.\nCLI_TEST_RCON=\n",
+    )
+    .unwrap();
+    assert_eq!(mcnet(&root, &["rules", "sync"]).0, 0);
+
+    let mut args = vec!["run", "--server", "lobby", "--"];
+    let command = show_and_exit("server.properties", 3);
+    args.extend(command.iter().map(String::as_str));
+    let (code, stdout, stderr) = mcnet_all(&root, &args);
+    assert_eq!(code, 3, "{stderr}");
+    // The server saw the value; the file holds the placeholder again.
+    assert!(stdout.contains("rcon.password=fake-cli-value"), "{stdout}");
+    assert!(stderr.contains("Running"), "{stderr}");
+    assert!(!stderr.contains("fake-cli-value"), "{stderr}");
+    let after =
+        std::fs::read_to_string(root.join("servers/lobby/files/server.properties")).unwrap();
+    assert_eq!(after, properties);
+
+    // With --json, the server's output goes to stderr and stdout is JSON.
+    let mut args = vec!["--json", "run", "--server", "lobby", "--"];
+    let command = show_and_exit("server.properties", 0);
+    args.extend(command.iter().map(String::as_str));
+    let (code, stdout, stderr) = mcnet_all(&root, &args);
+    assert_eq!(code, 0, "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert!(stderr.contains("rcon.password=fake-cli-value"));
+    assert!(!stdout.contains("fake-cli-value"));
+
+    // A command that cannot start leaves the placeholder too.
+    let (code, _, stderr) = mcnet_all(
+        &root,
+        &["run", "--server", "lobby", "--", "./missing-start"],
+    );
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cannot start"), "{stderr}");
+    let after =
+        std::fs::read_to_string(root.join("servers/lobby/files/server.properties")).unwrap();
+    assert_eq!(after, properties);
+
+    // A missing variable stops it before the server starts.
+    std::fs::write(root.join(".env"), "OTHER=x\n").unwrap();
+    let (code, _, stderr) = mcnet_all(
+        &root,
+        &["run", "--server", "lobby", "--", "./missing-start"],
+    );
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("no value for CLI_TEST_RCON in .env"),
+        "{stderr}"
+    );
+}

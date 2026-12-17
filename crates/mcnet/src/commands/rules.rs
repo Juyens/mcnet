@@ -23,10 +23,7 @@ pub fn run(command: &RulesCommand, global: &GlobalOptions) -> anyhow::Result<Out
                 path: path.clone(),
             };
             let (report, explanation) = explain(&network, &request)?;
-            Ok(Output {
-                report,
-                stdout: describe(&explanation),
-            })
+            Ok(Output::new(report, describe(&explanation)))
         }
     }
 }
