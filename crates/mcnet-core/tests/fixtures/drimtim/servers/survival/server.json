@@ -1,0 +1,69 @@
+{
+  "$schema": "../../schema/server.schema.json",
+  "serverVersion": 1,
+  "name": "survival",
+  "minecraft": "26.3",
+  "runtime": [
+    {
+      "path": "paper-26.3-277.jar",
+      "version": "26.3-277",
+      "sha256": "7b1ede07ecd07adea3b6fa1f6438a4e05c9ad7884306f9f91529e702be66c425"
+    }
+  ],
+  "plugins": [
+    {
+      "name": "LuckPerms",
+      "path": "plugins/LuckPerms-Bukkit-5.5.95.jar",
+      "version": "5.5.95",
+      "sha256": "f559bad1effa0eaa00f44191d13512dcce962f271186043ed7ee1c10f39f36cf"
+    },
+    {
+      "name": "PlaceholderAPI",
+      "path": "plugins/PlaceholderAPI-2.12.3.jar",
+      "version": "2.12.3",
+      "sha256": "fde03259f5af6938f3c33eeb4d814000a1adabf1d2304ce14970be81f609a437"
+    },
+    {
+      "name": "packetevents",
+      "path": "plugins/packetevents-spigot-2.15.1.jar",
+      "version": "2.15.1",
+      "sha256": "7574f06ce5bbe2fc6c342c220465eeba4bae95b1aa9765d7ae2c636f370ddd53"
+    },
+    {
+      "name": "interactivechatvelocity",
+      "path": "plugins/InteractiveChat-2026.1.3.0.jar",
+      "version": "2026.1.3.0",
+      "sha256": "8a159a6546016b8415f4f4d5693b8f97d1355a8c7e4212dcb78cf0bbd635ecb0"
+    },
+    {
+      "name": "InteractiveChat-PacketEvents",
+      "path": "plugins/InteractiveChat-PacketEvents-1.3.2.jar",
+      "version": "1.3.2",
+      "sha256": "ae320b1acca23888fdf40025e9312121facc5372ef95ae02ae182dcc9dfc0713"
+    },
+    {
+      "name": "AdvancedServerList",
+      "path": "plugins/AdvancedServerList-Paper-5.9.1.jar",
+      "version": "5.9.1",
+      "sha256": "99ebbba2c51cac7162dc5e48194865f248e7148400b1b973e5c1f7a196da4ee7"
+    },
+    {
+      "name": "Maintenance",
+      "path": "plugins/Maintenance-Paper-5.1.1.jar",
+      "version": "5.1.1",
+      "sha256": "56dd1df8ac6b807c246f0611e54a04b5efb1c8489390ca4d8aa559a775dbee12"
+    },
+    {
+      "name": "skinsrestorer",
+      "path": "plugins/SkinsRestorer.jar",
+      "version": "15.12.7",
+      "sha256": "d0e39d8bb2032e53a23ef9c9fc19bc2b8d0c08a130e28a77a9754089b4a1ccc3"
+    },
+    {
+      "name": "tab",
+      "path": "plugins/TAB v6.2.1.jar",
+      "version": "6.2.1",
+      "sha256": "0b6a21af6fd3b113c05821daaed00ff92234a84ca94b29b3aec0ef1bd313b8a9"
+    }
+  ]
+}

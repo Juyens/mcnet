@@ -1,0 +1,10 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/tab/config/**", "to": "git", "note": "configuration" },
+    { "path": "plugins/tab/fand-plugin.json", "to": "git", "note": "configuration" },
+    { "path": "plugins/tab/rabbitmq-amqp-client.properties", "to": "git", "note": "configuration" },
+    { "path": "plugins/tab/version.properties", "to": "git", "note": "configuration" }
+  ]
+}

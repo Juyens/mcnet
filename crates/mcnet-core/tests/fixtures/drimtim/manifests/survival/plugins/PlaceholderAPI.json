@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/PlaceholderAPI/config.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/PlaceholderAPI/user-agent.txt", "to": "git", "note": "configuration" }
+  ]
+}

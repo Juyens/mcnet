@@ -1,0 +1,31 @@
+`mcnet version` prints the result on stdout and nothing else.
+
+```console
+$ mcnet version
+mcnet 0.1.0 ([..] [..])
+
+$ mcnet --version
+mcnet 0.1.0
+
+```
+
+With `--json`, stdout carries only the JSON report.
+
+```console
+$ mcnet version --json
+{
+  "command": "version",
+  "ok": true,
+  "dryRun": false,
+  "items": [],
+  "data": {
+    "arch": "[..]",
+    "os": "[..]",
+    "version": "0.1.0"
+  }
+}
+
+$ mcnet --quiet --color never version
+mcnet 0.1.0 ([..] [..])
+
+```
