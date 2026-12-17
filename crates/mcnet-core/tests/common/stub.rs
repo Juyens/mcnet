@@ -1,5 +1,8 @@
 //! A local HTTP server that answers like an S3 bucket, enough for the
-//! requests mcnet makes, and serves fixed files under `/files/`.
+//! requests mcnet makes, serves fixed files under `/files/` and fixed
+//! answers under `/v2/`, where the Modrinth API is.
+// Each test binary uses its own part of it.
+#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -19,7 +22,11 @@ pub struct State {
     pub objects: BTreeMap<String, Vec<u8>>,
     /// Files served under `/files/`.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Answers by path without query, such as `/v2/tag/loader`.
+    pub api: BTreeMap<String, Vec<u8>>,
     pub requests: Vec<String>,
+    /// The `User-Agent` of every request.
+    pub agents: Vec<String>,
 }
 
 pub struct Stub {
@@ -66,6 +73,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
     let (method, target) = (method.to_owned(), target.to_owned());
     let mut length = 0;
     let mut authorization = String::new();
+    let mut agent = String::new();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
@@ -78,12 +86,15 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
             length = value.trim().parse().unwrap_or(0);
         } else if name.eq_ignore_ascii_case("authorization") {
             value.trim().clone_into(&mut authorization);
+        } else if name.eq_ignore_ascii_case("user-agent") {
+            value.trim().clone_into(&mut agent);
         }
     }
     let mut body = vec![0; length];
     if reader.read_exact(&mut body).is_err() {
         return;
     }
+    state.lock().unwrap().agents.push(agent);
     let (status, response) = answer(&method, &target, &authorization, body, state);
     let mut stream = reader.into_inner();
     let head = format!(
@@ -108,6 +119,12 @@ fn answer(
         return match state.files.get(name) {
             Some(bytes) => (200, bytes.clone()),
             None => (404, b"no such file".to_vec()),
+        };
+    }
+    if path.starts_with("/v2/") {
+        return match state.api.get(path) {
+            Some(json) => (200, json.clone()),
+            None => (404, Vec::new()),
         };
     }
     if !authorization.contains(ACCESS_KEY) {

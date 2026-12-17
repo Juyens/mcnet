@@ -1,20 +1,33 @@
 //! Snapshot tests of the command line, human and JSON output.
 //! Run with `TRYCMD=overwrite` to update the snapshots after a change.
 
+#[path = "../../mcnet-core/tests/common/modrinth.rs"]
+mod mr;
 #[path = "../../mcnet-core/tests/common/stub.rs"]
 mod stub;
+
+/// Where mcnet looks for Modrinth unless a test starts a stub: nothing
+/// listens there, so no test reaches the real API.
+const NO_MODRINTH: (&str, &str) = ("MCNET_MODRINTH_API", "http://127.0.0.1:1/v2");
 
 #[test]
 fn cli() {
     trycmd::TestCases::new()
+        .env(NO_MODRINTH.0, NO_MODRINTH.1)
         .register_bin("mcnet", trycmd::cargo::cargo_bin!("mcnet"))
         .case("tests/cmd/*.trycmd");
 }
 
 /// Runs mcnet in `dir` and returns its exit code and stdout.
 fn mcnet(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
+    mcnet_with(NO_MODRINTH.1, dir, args)
+}
+
+/// `mcnet` with the Modrinth API at `api`.
+fn mcnet_with(api: &str, dir: &std::path::Path, args: &[&str]) -> (i32, String) {
     let output = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"))
         .args(args)
+        .env(NO_MODRINTH.0, api)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
@@ -144,10 +157,75 @@ fn a_plugin_goes_through_add_update_and_remove() {
     assert!(!root.join("manifests/lobby/plugins/LuckPerms.json").exists());
 }
 
+#[test]
+fn a_plugin_comes_from_modrinth_and_keeps_its_url() {
+    let stub = stub::Stub::start();
+    mr::serve_loaders(&stub);
+    let jar = plugin_jar("LuckPerms", "1");
+    let version = mr::version(
+        &stub,
+        "k",
+        "1",
+        "release",
+        "2026-01-01T00:00:00Z",
+        "LP-1.jar",
+        &jar,
+    );
+    mr::serve(
+        &stub,
+        "/project/luckperms/version",
+        &serde_json::Value::from(vec![version.clone()]),
+    );
+    mr::serve(
+        &stub,
+        &format!("/version_file/{}", mr::sha512(&jar)),
+        &version,
+    );
+    let api = mr::api(&stub);
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    std::fs::write(temp.path().join("LP-1.jar"), &jar).unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let runtime = runtime.to_str().unwrap();
+    let local = temp.path().join("LP-1.jar");
+    let local = local.to_str().unwrap();
+    for server in ["lobby", "survival"] {
+        let args = ["server", "add", server, "--runtime", runtime];
+        assert_eq!(mcnet(&root, &args).0, 0);
+    }
+    let url = format!("{}/files/LP-1.jar", stub.url);
+    let pinned = |server: &str| {
+        std::fs::read_to_string(root.join(format!("servers/{server}/server.json"))).unwrap()
+    };
+
+    let add = [
+        "plugin",
+        "add",
+        "modrinth:luckperms@1",
+        "--loader",
+        "paper",
+        "--server",
+        "lobby",
+    ];
+    let (code, stdout) = mcnet_with(&api, &root, &add);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(root.join("servers/lobby/files/plugins/LP-1.jar").is_file());
+    assert!(pinned("lobby").contains(&url));
+
+    let add = ["plugin", "add", local, "--server", "survival"];
+    let (code, stdout) = mcnet_with(&api, &root, &add);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(pinned("survival").contains(&url));
+}
+
 /// Runs mcnet in `dir` and returns its exit code, stdout and stderr.
 fn mcnet_all(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let output = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"))
         .args(args)
+        .env(NO_MODRINTH.0, NO_MODRINTH.1)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()

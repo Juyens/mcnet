@@ -56,6 +56,18 @@ searched upwards from the current folder by default) and `--env <file>`.
 Commands that write take `--dry-run`. Commands that work on servers take
 `--server <name>` or `--all`.
 
+## Modrinth
+
+`plugin add` and `plugin update` also take a Modrinth project in place of a
+file, with the server's loader:
+
+```sh
+mcnet plugin add modrinth:luckperms@5.5.95 --loader paper --server old-survival
+```
+
+Without `@<version>` they take the newest release for the server's Minecraft
+version. A local jar that Modrinth knows gets its public `url` pinned too.
+
 ## Bucket
 
 Optional, only for jars, any S3-compatible service such as Cloudflare R2.

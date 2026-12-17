@@ -1,12 +1,16 @@
 //! Where a plugin jar comes from: a local file, or `scheme:spec` handed to
 //! a resolver.
 //!
-//! The core knows no concrete resolver. It splits off the scheme, rejects
-//! options the resolver does not declare, and pins what comes back. Only a
+//! Operations know no concrete resolver: they split off the scheme, reject
+//! options the resolver does not declare, and pin what comes back. Only a
 //! `url` is ever stored, so removing a resolver changes no format.
+
+mod modrinth;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+pub use modrinth::ModrinthResolver;
 
 use crate::model::{Text, Url};
 
