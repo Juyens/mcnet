@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mcnet_core::model::{ServerName, Text};
+use mcnet_core::model::{PluginName, ServerName, Text};
 
 /// Describe a Minecraft server network in Git and deploy it
 #[derive(Debug, Parser)]
@@ -69,6 +69,9 @@ pub enum Command {
     /// Add, import or remove servers
     #[command(subcommand)]
     Server(ServerCommand),
+    /// Add, update or remove the plugins of a server
+    #[command(subcommand)]
+    Plugin(PluginCommand),
     /// Regenerate or explain the rules of a server
     #[command(subcommand)]
     Rules(RulesCommand),
@@ -122,6 +125,49 @@ pub enum ServerCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PluginCommand {
+    /// Pin a plugin jar, with an empty manifest
+    Add {
+        #[command(flatten)]
+        jar: PluginJar,
+    },
+    /// Replace a pinned plugin's jar; its manifest stays
+    Update {
+        #[command(flatten)]
+        jar: PluginJar,
+    },
+    /// Remove a plugin and delete the files its rules own, data included
+    Remove {
+        /// The plugin name
+        name: String,
+        /// The server
+        #[arg(long, value_name = "NAME")]
+        server: ServerName,
+        /// Delete without asking
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// The jar of `plugin add` and `plugin update`.
+#[derive(Debug, Args)]
+pub struct PluginJar {
+    /// A plugin jar file
+    #[arg(value_name = "JAR")]
+    pub source: String,
+    /// The server
+    #[arg(long, value_name = "NAME")]
+    pub server: ServerName,
+    /// The plugin name, for a jar without plugin.yml, paper-plugin.yml or
+    /// velocity-plugin.json
+    #[arg(long)]
+    pub name: Option<PluginName>,
+    /// The plugin version, for a jar whose descriptor has none
+    #[arg(long, value_name = "VERSION")]
+    pub version: Option<Text>,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum RulesCommand {
     /// Regenerate the .gitignore of each server from its rules
     Sync {
@@ -157,6 +203,9 @@ impl Command {
             Command::Server(ServerCommand::Add { .. }) => "server add",
             Command::Server(ServerCommand::Import { .. }) => "server import",
             Command::Server(ServerCommand::Remove { .. }) => "server remove",
+            Command::Plugin(PluginCommand::Add { .. }) => "plugin add",
+            Command::Plugin(PluginCommand::Update { .. }) => "plugin update",
+            Command::Plugin(PluginCommand::Remove { .. }) => "plugin remove",
             Command::Rules(RulesCommand::Sync { .. }) => "rules sync",
             Command::Rules(RulesCommand::Explain { .. }) => "rules explain",
             Command::Validate { .. } => "validate",

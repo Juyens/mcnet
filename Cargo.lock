@@ -611,6 +611,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "trycmd",
+ "zip",
 ]
 
 [[package]]

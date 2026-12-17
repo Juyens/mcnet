@@ -119,6 +119,28 @@ impl Plan {
         Ok(true)
     }
 
+    /// Copies `bytes`, already read from somewhere else, to `rel`, unless it
+    /// already holds them. `message` replaces the path in the line the user
+    /// sees.
+    pub fn copy_bytes(
+        &mut self,
+        rel: impl Into<String>,
+        bytes: Vec<u8>,
+        message: impl Into<String>,
+    ) -> Result<(), Error> {
+        let rel = rel.into();
+        check_path(&self.root, &rel)?;
+        let path = to_os_path(&self.root, &rel);
+        match std::fs::read(&path) {
+            Ok(existing) if existing == bytes => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::io("read", &path, error)),
+        }
+        self.push(Code::Copy, rel, Some(message.into()), Action::Write(bytes));
+        Ok(())
+    }
+
     /// Copies the file at `from`, outside the plan, to `rel`.
     pub fn copy(&mut self, from: &Path, rel: impl Into<String>) -> Result<(), Error> {
         let rel = rel.into();
@@ -332,6 +354,26 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, ["new.txt"]);
+    }
+
+    #[test]
+    fn copied_bytes_are_skipped_when_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("same.jar"), "x").unwrap();
+        let mut plan = Plan::new(dir.path());
+        plan.copy_bytes("same.jar", b"x".to_vec(), "same").unwrap();
+        plan.copy_bytes("plugins/new.jar", b"y".to_vec(), "plugins/new.jar")
+            .unwrap();
+        let mut report = Report::new("test");
+        plan.apply(&mut report).unwrap();
+        assert_eq!(
+            changes(&report),
+            [(Code::Copy, "plugins/new.jar".to_owned())]
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("plugins/new.jar")).unwrap(),
+            b"y"
+        );
     }
 
     #[test]

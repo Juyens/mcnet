@@ -16,6 +16,7 @@ pub mod ops;
 pub mod pattern;
 pub mod plan;
 pub mod report;
+pub mod resolve;
 pub mod schema;
 
 pub use error::Error;

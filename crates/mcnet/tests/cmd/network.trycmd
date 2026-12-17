@@ -225,6 +225,42 @@ Would delete servers/survival/ (6 files, 666 B)
 Would delete manifests/survival/ (2 files, 525 B)
     Finished 2 changes (dry run, nothing written)
 
+$ mcnet plugin remove luckperms --server survival --dry-run
+Would delete servers/survival/files/plugins/LuckPerms/config.yml
+Would delete manifests/survival/plugins/LuckPerms.json
+ Would unpin LuckPerms 5.5.95 from servers/survival/server.json
+Would update servers/survival/server.json
+Would create servers/survival/files/.gitignore
+warning[no-rule]: 1 file stays: no rule of manifests/survival/plugins/LuckPerms.json decides it
+  --> servers/survival/files/plugins/LuckPerms/
+   = help: delete by hand what belongs to the plugin
+
+    Finished 5 changes (dry run, nothing written)
+
+$ mcnet plugin remove LuckPerms --server survival
+? 1
+error: removing plugin LuckPerms needs confirmation
+   = help: run it in a terminal to answer, or pass --yes
+
+
+$ mcnet plugin add modrinth:luckperms --server survival --dry-run
+? 1
+error: unknown source modrinth:
+   = help: pass the path of a jar file
+
+
+$ mcnet plugin add missing.jar --server survival --dry-run
+? 1
+error: jar missing.jar not found
+   = help: pass the path of a jar file
+
+
+$ mcnet plugin update .env.example --server survival --dry-run
+? 1
+error: .env.example is not a .jar file
+   = help: pass a plugin jar
+
+
 $ mcnet init --dry-run new-network
 Would create servers/.gitkeep
 Would create manifests/.gitkeep
