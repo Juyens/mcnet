@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/InteractiveChat-PacketEvents/config.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/InteractiveChat-PacketEvents/version.properties", "to": "git", "note": "configuration" }
+  ]
+}

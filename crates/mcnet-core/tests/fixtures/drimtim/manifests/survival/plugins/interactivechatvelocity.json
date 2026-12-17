@@ -1,0 +1,9 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/interactivechatvelocity/config.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/interactivechatvelocity/config_proxy.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/interactivechatvelocity/storage.yml", "to": "git", "note": "configuration" }
+  ]
+}

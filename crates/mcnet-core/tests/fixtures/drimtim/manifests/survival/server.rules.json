@@ -1,0 +1,101 @@
+{
+  "$schema": "../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    {
+      "path": ".paper/**",
+      "to": "ignore"
+    },
+    {
+      "path": "cache/**",
+      "to": "ignore"
+    },
+    {
+      "path": "config/**",
+      "to": "git"
+    },
+    {
+      "path": "libraries/**",
+      "to": "ignore"
+    },
+    {
+      "path": "logs/**",
+      "to": "ignore"
+    },
+    {
+      "path": "plugins/bStats/**",
+      "to": "ignore"
+    },
+    {
+      "path": "plugins/spark/**",
+      "to": "ignore"
+    },
+    {
+      "path": "versions/**",
+      "to": "ignore"
+    },
+    {
+      "path": "world*/**/paper-world.yml",
+      "to": "git"
+    },
+    {
+      "path": "world*/**/session.lock",
+      "to": "ignore"
+    },
+    {
+      "path": "world*/**",
+      "to": "ignore"
+    },
+    {
+      "path": "banned-ips.json",
+      "to": "ignore"
+    },
+    {
+      "path": "banned-players.json",
+      "to": "ignore"
+    },
+    {
+      "path": "bukkit.yml",
+      "to": "git"
+    },
+    {
+      "path": "commands.yml",
+      "to": "git"
+    },
+    {
+      "path": "eula.txt",
+      "to": "ignore"
+    },
+    {
+      "path": "ops.json",
+      "to": "ignore"
+    },
+    {
+      "path": "run.bat",
+      "to": "git"
+    },
+    {
+      "path": "server.properties",
+      "to": "git"
+    },
+    {
+      "path": "spigot.yml",
+      "to": "git"
+    },
+    {
+      "path": "usercache.json",
+      "to": "ignore"
+    },
+    {
+      "path": "whitelist.json",
+      "to": "ignore"
+    }
+  ],
+  "secrets": [
+    {
+      "file": "server.properties",
+      "key": "management-server-secret",
+      "env": "SURVIVAL_MANAGEMENT_SECRET"
+    }
+  ]
+}

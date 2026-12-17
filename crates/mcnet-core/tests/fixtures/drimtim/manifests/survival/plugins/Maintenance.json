@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/Maintenance/WhitelistedPlayers.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/config.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-ca.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-da.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-de.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-en.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-es.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-fr.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-hu.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-it.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-ja.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-ko.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-pl.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-pt.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-ru.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-sv.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-tr.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-uk.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-vi.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-zh.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/Maintenance/language-zh_tw.yml", "to": "git", "note": "configuration" }
+  ]
+}

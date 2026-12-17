@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/skinsrestorer/deprecated.properties", "to": "git", "note": "configuration" },
+    { "path": "plugins/skinsrestorer/driver.properties", "to": "git", "note": "configuration" },
+    { "path": "plugins/skinsrestorer/hardcoded_skins.json", "to": "git", "note": "configuration" },
+    { "path": "plugins/skinsrestorer/locales/**", "to": "git", "note": "configuration" },
+    { "path": "plugins/skinsrestorer/mariadb.properties", "to": "git", "note": "configuration" },
+    { "path": "plugins/skinsrestorer/skinsrestorer-build-data.properties", "to": "git", "note": "configuration" }
+  ]
+}
