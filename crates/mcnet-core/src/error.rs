@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::jar::JarError;
 use crate::model::LoadError;
+use crate::source::SourceError;
 
 /// A failure that stops an operation.
 ///
@@ -17,6 +18,9 @@ pub enum Error {
 
     #[error(transparent)]
     Jar(#[from] JarError),
+
+    #[error(transparent)]
+    Source(#[from] SourceError),
 
     #[error("{} is not inside a network", start.display())]
     NotANetwork { start: PathBuf },
@@ -74,6 +78,7 @@ impl Error {
         match self {
             Error::Load(error) => Some(error.help()),
             Error::Jar(_) => Some("check that the file is a plugin jar".to_owned()),
+            Error::Source(error) => error.help.clone(),
             Error::NotANetwork { .. } => {
                 Some("run mcnet init to create a network, or pass --network <folder>".to_owned())
             }

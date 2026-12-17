@@ -18,6 +18,7 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = { version = "3", features = ["termination"] }
 jsonschema = { version = "0.66.1", default-features = false }
+rust-s3 = { version = "0.39", default-features = false, features = ["fail-on-err", "sync-rustls-tls"] }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -26,6 +27,7 @@ sha2 = "0.11.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 trycmd = "1.2.1"
+ureq = "3"
 yaml-edit = "0.3.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 

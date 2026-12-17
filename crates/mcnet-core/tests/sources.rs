@@ -1,0 +1,138 @@
+//! The bucket and url sources against a local stub. The keys are fakes.
+
+#[path = "common/stub.rs"]
+mod stub;
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use mcnet_core::env::Values;
+use mcnet_core::jar::sha256;
+use mcnet_core::model::Pin;
+use mcnet_core::ops::bucket::{CheckRequest, check};
+use mcnet_core::source::{BucketConfig, BucketStore, Source, Store, UrlSource, jar_key};
+
+use stub::{ACCESS_KEY, SECRET_KEY, Stub};
+
+fn pin(bytes: &[u8], url: Option<&str>) -> Pin {
+    Pin {
+        path: "plugins/A.jar".parse().unwrap(),
+        version: None,
+        sha256: sha256(bytes),
+        url: url.map(|url| url.parse().unwrap()),
+    }
+}
+
+fn store(variables: &[(&str, String)]) -> BucketStore {
+    let mut values = Values::new();
+    for (key, value) in variables {
+        values.insert(*key, value.clone());
+    }
+    BucketStore::new(BucketConfig::from_values(&values).unwrap().unwrap()).unwrap()
+}
+
+#[test]
+fn a_bucket_stores_lists_and_deletes_jars() {
+    let stub = Stub::start();
+    let store = store(&stub.variables());
+    let jars: [&[u8]; 3] = [b"one", b"two two", b"three"];
+    for bytes in jars {
+        store.put(&sha256(bytes), bytes).unwrap();
+    }
+    // Keys mcnet does not write are not jars.
+    stub.state
+        .lock()
+        .unwrap()
+        .objects
+        .insert("jars/readme.txt".to_owned(), b"x".to_vec());
+    let key = jar_key(&sha256(b"one"));
+    assert!(stub.state.lock().unwrap().objects.contains_key(&key));
+
+    let mut listed = store.list().unwrap();
+    listed.sort_by_key(|object| object.size);
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed[2].size, 7);
+    assert_eq!(
+        listed[0].modified,
+        Some(UNIX_EPOCH + Duration::from_secs(1_577_934_245))
+    );
+
+    assert_eq!(
+        store.fetch(&pin(b"two two", None)).unwrap().as_deref(),
+        Some(&b"two two"[..])
+    );
+    assert_eq!(store.fetch(&pin(b"absent", None)).unwrap(), None);
+    store.delete(&sha256(b"one")).unwrap();
+    assert!(!stub.state.lock().unwrap().objects.contains_key(&key));
+}
+
+#[test]
+fn check_writes_and_removes_a_test_object() {
+    let stub = Stub::start();
+    let store = store(&stub.variables());
+    let request = CheckRequest {
+        write: true,
+        dry_run: false,
+    };
+    let report = check(&store, "my-jars", &request).unwrap();
+    assert!(report.ok());
+    let state = stub.state.lock().unwrap();
+    assert!(state.objects.is_empty());
+    assert!(state.requests.iter().any(|r| r.starts_with("PUT ")));
+    assert!(state.requests.iter().any(|r| r.starts_with("DELETE ")));
+}
+
+#[test]
+fn refused_keys_are_explained_without_them() {
+    let stub = Stub::start();
+    let mut variables = stub.variables();
+    variables[2].1 = "wrong-access".to_owned();
+    let error = store(&variables).list().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "cannot list the bucket: the bucket answered 403 InvalidAccessKeyId"
+    );
+    let help = error.help.clone().unwrap();
+    assert!(help.contains("MCNET_BUCKET_ACCESS_KEY_ID"), "{help}");
+    for secret in [ACCESS_KEY, SECRET_KEY, "wrong-access"] {
+        assert!(!format!("{error}{help}").contains(secret));
+    }
+}
+
+#[test]
+fn a_missing_bucket_is_an_error_not_a_missing_jar() {
+    let stub = Stub::start();
+    let mut variables = stub.variables();
+    variables[1].1 = "other-bucket".to_owned();
+    let error = store(&variables).fetch(&pin(b"one", None)).unwrap_err();
+    assert!(error.to_string().contains("404 NoSuchBucket"), "{error}");
+}
+
+#[test]
+fn an_unreachable_endpoint_is_explained() {
+    let stub = Stub::start();
+    let mut variables = stub.variables();
+    // Nothing listens on port 1.
+    variables[0].1 = "http://127.0.0.1:1".to_owned();
+    let error = store(&variables).list().unwrap_err();
+    assert!(error.help.unwrap().contains("MCNET_BUCKET_ENDPOINT"));
+}
+
+#[test]
+fn a_url_is_downloaded_and_a_missing_one_says_so() {
+    let stub = Stub::start();
+    stub.state
+        .lock()
+        .unwrap()
+        .files
+        .insert("a.jar".to_owned(), b"from the url".to_vec());
+    let url = format!("{}/files/a.jar", stub.url);
+    let source = UrlSource::new();
+    assert_eq!(
+        source.fetch(&pin(b"x", Some(&url))).unwrap().as_deref(),
+        Some(&b"from the url"[..])
+    );
+    assert_eq!(source.fetch(&pin(b"x", None)).unwrap(), None);
+    let missing = format!("{}/files/b.jar", stub.url);
+    let error = source.fetch(&pin(b"x", Some(&missing))).unwrap_err();
+    assert_eq!(error.to_string(), format!("{missing} answered 404"));
+}

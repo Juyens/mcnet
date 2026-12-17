@@ -1,0 +1,457 @@
+//! `check`, `upload`, `fetch`, `prune` and `validate` with a bucket in
+//! memory.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
+
+use mcnet_core::Error;
+use mcnet_core::jar::sha256;
+use mcnet_core::model::Pin;
+use mcnet_core::ops::bucket::{
+    CheckRequest, FetchRequest, PruneRequest, UploadRequest, check, fetch, prune, upload,
+};
+use mcnet_core::ops::validate::{ValidateRequest, validate};
+use mcnet_core::ops::{Always, Answer};
+use mcnet_core::report::{Code, Level, Report};
+use mcnet_core::source::{MemoryStore, Source, SourceError, Store};
+
+use common::{Fixture, hold_lock, items};
+
+const PAPER: &[u8] = b"paper jar";
+const PLUGIN: &[u8] = b"plugin jar";
+const OLD: &[u8] = b"old jar";
+
+fn pinned(path: &str, bytes: &[u8]) -> String {
+    format!(r#"{{ "path": "{path}", "sha256": "{}" }}"#, sha256(bytes))
+}
+
+/// Writes `server.json` with a runtime jar and, when given, a plugin, and
+/// their files.
+fn server(fixture: &Fixture, name: &str, plugin: bool) {
+    let plugins = if plugin {
+        format!(
+            r#"{{ "name": "A", "path": "plugins/A.jar", "version": "1", "sha256": "{}" }}"#,
+            sha256(PLUGIN)
+        )
+    } else {
+        String::new()
+    };
+    fixture.write(
+        &format!("servers/{name}/server.json"),
+        format!(
+            r#"{{ "serverVersion": 1, "name": "{name}", "runtime": [{}], "plugins": [{plugins}] }}"#,
+            pinned("paper.jar", PAPER)
+        ),
+    );
+    fixture.write(&format!("servers/{name}/files/paper.jar"), PAPER);
+    if plugin {
+        fixture.write(&format!("servers/{name}/files/plugins/A.jar"), PLUGIN);
+    }
+}
+
+fn fixture() -> Fixture {
+    let fixture = Fixture::new();
+    server(&fixture, "survival", true);
+    fixture
+}
+
+fn delete(fixture: &Fixture, rel: &str) {
+    std::fs::remove_file(fixture.root().join(rel)).unwrap();
+}
+
+fn upload_request() -> UploadRequest {
+    UploadRequest {
+        server: None,
+        force: false,
+        skip: false,
+        dry_run: false,
+    }
+}
+
+fn changes(report: &Report) -> usize {
+    report.count(Level::Change)
+}
+
+#[test]
+fn upload_sends_each_jar_once_and_skips_those_present() {
+    let fixture = fixture();
+    server(&fixture, "lobby", false);
+    let store = MemoryStore::new();
+    let report = upload(&fixture.network, &store, &upload_request()).unwrap();
+    assert!(report.ok());
+    assert_eq!(changes(&report), 2);
+    assert!(store.contains(&sha256(PAPER)) && store.contains(&sha256(PLUGIN)));
+
+    let report = upload(&fixture.network, &store, &upload_request()).unwrap();
+    assert_eq!(changes(&report), 0);
+    let mut request = upload_request();
+    request.force = true;
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert_eq!(changes(&report), 2);
+}
+
+#[test]
+fn upload_of_one_server_takes_only_its_jars() {
+    let fixture = fixture();
+    server(&fixture, "lobby", false);
+    let store = MemoryStore::new();
+    let mut request = upload_request();
+    request.server = Some("lobby".parse().unwrap());
+    upload(&fixture.network, &store, &request).unwrap();
+    assert_eq!(store.len(), 1);
+}
+
+#[test]
+fn upload_uses_a_copy_in_another_server() {
+    let fixture = fixture();
+    server(&fixture, "lobby", false);
+    delete(&fixture, "servers/survival/files/paper.jar");
+    let store = MemoryStore::new();
+    let mut request = upload_request();
+    request.server = Some("survival".parse().unwrap());
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert!(report.ok());
+    assert_eq!(store.len(), 2);
+}
+
+#[test]
+fn upload_sends_nothing_when_a_jar_is_missing_unless_skipped() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/plugins/A.jar");
+    let store = MemoryStore::new();
+    let report = upload(&fixture.network, &store, &upload_request()).unwrap();
+    assert!(!report.ok());
+    assert_eq!(items(&report, Level::Error, Code::JarMissing).len(), 1);
+    assert!(store.is_empty());
+
+    let mut request = upload_request();
+    request.skip = true;
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert!(report.ok());
+    assert_eq!(items(&report, Level::Warning, Code::JarMissing).len(), 1);
+    assert_eq!(store.len(), 1);
+}
+
+#[test]
+fn a_dry_run_upload_stores_nothing() {
+    let fixture = fixture();
+    let store = MemoryStore::new();
+    let mut request = upload_request();
+    request.dry_run = true;
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert_eq!(changes(&report), 2);
+    assert!(store.is_empty());
+}
+
+#[test]
+fn a_bucket_that_cannot_be_listed_stops_upload() {
+    let fixture = fixture();
+    let store = MemoryStore::new();
+    store.fail_with("no network");
+    let error = upload(&fixture.network, &store, &upload_request()).unwrap_err();
+    assert_eq!(error.to_string(), "no network");
+}
+
+fn fetch_request() -> FetchRequest {
+    FetchRequest {
+        server: None,
+        force: false,
+        dry_run: false,
+    }
+}
+
+/// A url source that serves fixed bytes for every pin.
+struct Fixed(&'static [u8]);
+
+impl Source for Fixed {
+    fn name(&self) -> &'static str {
+        "the url"
+    }
+
+    fn fetch(&self, _: &Pin) -> Result<Option<Vec<u8>>, SourceError> {
+        Ok(Some(self.0.to_vec()))
+    }
+}
+
+fn filled_store() -> MemoryStore {
+    let store = MemoryStore::new();
+    store.put(&sha256(PAPER), PAPER).unwrap();
+    store.put(&sha256(PLUGIN), PLUGIN).unwrap();
+    store
+}
+
+#[test]
+fn fetch_restores_missing_and_changed_files() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/paper.jar");
+    fixture.write("servers/survival/files/plugins/A.jar", "changed");
+    let store = filled_store();
+    let report = fetch(&fixture.network, &[&store], &fetch_request()).unwrap();
+    assert!(report.ok());
+    assert_eq!(changes(&report), 2);
+    assert_eq!(
+        fixture.read("servers/survival/files/paper.jar"),
+        "paper jar"
+    );
+    assert_eq!(
+        fixture.read("servers/survival/files/plugins/A.jar"),
+        "plugin jar"
+    );
+    let report = fetch(&fixture.network, &[&store], &fetch_request()).unwrap();
+    assert_eq!(changes(&report), 0);
+}
+
+#[test]
+fn fetch_copies_from_another_server_without_a_bucket() {
+    let fixture = fixture();
+    server(&fixture, "lobby", false);
+    delete(&fixture, "servers/survival/files/paper.jar");
+    let report = fetch(&fixture.network, &[], &fetch_request()).unwrap();
+    assert_eq!(changes(&report), 1);
+    let message = report.items()[0].message.as_deref().unwrap();
+    assert!(message.ends_with("from this machine"), "{message}");
+}
+
+#[test]
+fn a_wrong_file_from_a_source_moves_on_to_the_next() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/paper.jar");
+    let wrong = MemoryStore::new();
+    wrong.insert_at(sha256(PAPER), b"other", SystemTime::now());
+    let right = Fixed(PAPER);
+    let report = fetch(&fixture.network, &[&wrong, &right], &fetch_request()).unwrap();
+    assert!(report.ok());
+    assert_eq!(items(&report, Level::Warning, Code::SourceFailed).len(), 1);
+    assert_eq!(
+        fixture.read("servers/survival/files/paper.jar"),
+        "paper jar"
+    );
+}
+
+#[test]
+fn nothing_is_written_when_one_jar_cannot_be_obtained() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/paper.jar");
+    delete(&fixture, "servers/survival/files/plugins/A.jar");
+    let store = MemoryStore::new();
+    store.put(&sha256(PAPER), PAPER).unwrap();
+    let report = fetch(&fixture.network, &[&store], &fetch_request()).unwrap();
+    assert!(!report.ok());
+    let missing = items(&report, Level::Error, Code::JarMissing);
+    assert_eq!(
+        missing[0].path.as_deref(),
+        Some("servers/survival/files/plugins/A.jar")
+    );
+    assert_eq!(changes(&report), 0);
+    assert!(!fixture.exists("servers/survival/files/paper.jar"));
+}
+
+#[test]
+fn a_dry_run_fetch_writes_nothing() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/paper.jar");
+    let mut request = fetch_request();
+    request.dry_run = true;
+    let store = filled_store();
+    let report = fetch(&fixture.network, &[&store], &request).unwrap();
+    assert_eq!(changes(&report), 1);
+    assert!(!fixture.exists("servers/survival/files/paper.jar"));
+}
+
+#[test]
+fn fetch_refuses_a_running_server_unless_forced() {
+    let fixture = fixture();
+    delete(&fixture, "servers/survival/files/paper.jar");
+    fixture.write("servers/survival/files/world/session.lock", "x");
+    let Some(_held) = hold_lock(
+        &fixture
+            .root()
+            .join("servers/survival/files/world/session.lock"),
+    ) else {
+        return;
+    };
+    let store = filled_store();
+    let error = fetch(&fixture.network, &[&store], &fetch_request()).unwrap_err();
+    assert!(error.to_string().contains("is running"), "{error}");
+    let mut request = fetch_request();
+    request.force = true;
+    assert!(fetch(&fixture.network, &[&store], &request).unwrap().ok());
+}
+
+const DAY: Duration = Duration::from_hours(24);
+
+fn prune_request() -> PruneRequest {
+    PruneRequest {
+        min_age: DAY,
+        yes: false,
+        dry_run: false,
+    }
+}
+
+/// A store with the pinned jars, an old unused one and a new unused one.
+fn store_with_unused() -> MemoryStore {
+    let store = filled_store();
+    store.insert_at(sha256(OLD), OLD, SystemTime::now() - 3 * DAY);
+    store.put(&sha256(b"new"), b"new").unwrap();
+    store
+}
+
+#[test]
+fn prune_deletes_old_unused_jars_only() {
+    let fixture = fixture();
+    let store = store_with_unused();
+    let report = prune(
+        &fixture.network,
+        &store,
+        &prune_request(),
+        &Always(Answer::Yes),
+    )
+    .unwrap();
+    assert!(report.ok());
+    assert_eq!(changes(&report), 1);
+    assert!(!store.contains(&sha256(OLD)));
+    assert_eq!(store.len(), 3);
+    assert_eq!(items(&report, Level::Info, Code::JarYoung).len(), 1);
+
+    let mut request = prune_request();
+    request.min_age = Duration::ZERO;
+    prune(&fixture.network, &store, &request, &Always(Answer::Yes)).unwrap();
+    assert_eq!(store.len(), 2);
+}
+
+#[test]
+fn prune_asks_before_deleting() {
+    let fixture = fixture();
+    let store = store_with_unused();
+    let error = prune(
+        &fixture.network,
+        &store,
+        &prune_request(),
+        &Always(Answer::No),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Cancelled));
+    let error = prune(
+        &fixture.network,
+        &store,
+        &prune_request(),
+        &Always(Answer::CannotAsk),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::NeedsConfirmation { .. }));
+    let mut request = prune_request();
+    request.dry_run = true;
+    let report = prune(
+        &fixture.network,
+        &store,
+        &request,
+        &Always(Answer::CannotAsk),
+    )
+    .unwrap();
+    assert_eq!(changes(&report), 1);
+    assert_eq!(store.len(), 4);
+}
+
+#[test]
+fn prune_refuses_to_guess_what_is_used() {
+    let fixture = fixture();
+    fixture.write("servers/broken/server.json", "{}");
+    let store = store_with_unused();
+    let mut request = prune_request();
+    request.yes = true;
+    assert!(prune(&fixture.network, &store, &request, &Always(Answer::Yes)).is_err());
+    let empty = Fixture::new();
+    let error = prune(&empty.network, &store, &request, &Always(Answer::Yes)).unwrap_err();
+    assert!(error.to_string().contains("empty the bucket"), "{error}");
+    assert_eq!(store.len(), 4);
+}
+
+#[test]
+fn check_leaves_the_bucket_as_it_was() {
+    let store = filled_store();
+    let request = CheckRequest {
+        write: true,
+        dry_run: false,
+    };
+    let report = check(&store, "jars", &request).unwrap();
+    assert!(report.ok());
+    assert_eq!(store.len(), 2);
+}
+
+fn validation(fixture: &Fixture, bucket: bool, store: Option<&dyn Store>) -> Report {
+    validate(
+        &fixture.network,
+        &ValidateRequest {
+            server: None,
+            bucket,
+        },
+        store,
+    )
+    .unwrap()
+}
+
+fn codes(report: &Report) -> BTreeMap<&'static str, usize> {
+    let mut codes = BTreeMap::new();
+    for item in report.items() {
+        if matches!(item.level, Level::Error | Level::Warning) {
+            *codes.entry(item.code.as_str()).or_insert(0) += 1;
+        }
+    }
+    codes
+}
+
+#[test]
+fn validate_counts_jars_in_the_bucket_as_kept() {
+    let fixture = fixture();
+    fixture.write(
+        "manifests/survival/server.rules.json",
+        r#"{ "manifestVersion": 1, "rules": [] }"#,
+    );
+    fixture.write(
+        "manifests/survival/plugins/A.json",
+        r#"{ "manifestVersion": 1, "rules": [] }"#,
+    );
+    let without = codes(&validation(&fixture, false, None));
+    assert_eq!(without.get("jar-no-url"), Some(&1));
+    let store = filled_store();
+    assert_eq!(
+        codes(&validation(&fixture, false, Some(&store))).get("jar-no-url"),
+        None
+    );
+    assert_eq!(
+        codes(&validation(&fixture, true, Some(&store))).get("jar-not-in-bucket"),
+        None
+    );
+
+    store.delete(&sha256(PLUGIN)).unwrap();
+    let report = validation(&fixture, false, Some(&store));
+    assert_eq!(codes(&report).get("jar-no-url"), Some(&1));
+    assert_eq!(codes(&report).get("jar-not-in-bucket"), None);
+    let report = validation(&fixture, true, Some(&store));
+    assert_eq!(codes(&report).get("jar-not-in-bucket"), Some(&1));
+    assert!(!report.ok());
+}
+
+#[test]
+fn validate_reports_a_bucket_it_cannot_list() {
+    let fixture = fixture();
+    let store = filled_store();
+    store.fail_with("no network");
+    let report = validation(&fixture, false, Some(&store));
+    assert_eq!(items(&report, Level::Warning, Code::SourceFailed).len(), 1);
+    assert_eq!(codes(&report).get("jar-no-url"), Some(&1));
+    let report = validation(&fixture, true, Some(&store));
+    assert_eq!(items(&report, Level::Error, Code::SourceFailed).len(), 1);
+    let error = validate(
+        &fixture.network,
+        &ValidateRequest {
+            server: None,
+            bucket: true,
+        },
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "no bucket is configured");
+}

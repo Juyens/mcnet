@@ -9,10 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use anstream::AutoStream;
 use anyhow::anyhow;
 use mcnet_core::Error;
-use mcnet_core::env::Values;
 use mcnet_core::ops::run::{Launch, RunRequest, run as run_server};
 
-use super::{Output, network};
+use super::{Output, network, process_environment};
 use crate::cli::{GlobalOptions, RunArgs};
 use crate::render;
 
@@ -138,18 +137,6 @@ fn exit_code(status: ExitStatus) -> i32 {
         }
     }
     1
-}
-
-/// The environment of mcnet, as text; variables that are not valid
-/// UTF-8 cannot hold a secret value and are left out.
-fn process_environment() -> Values {
-    let mut values = Values::new();
-    for (key, value) in std::env::vars_os() {
-        if let (Some(key), Some(value)) = (key.to_str(), value.to_str()) {
-            values.insert(key, value);
-        }
-    }
-    values
 }
 
 #[cfg(test)]

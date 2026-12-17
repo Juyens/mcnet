@@ -21,5 +21,6 @@ pub mod report;
 pub mod resolve;
 pub mod schema;
 pub mod secrets;
+pub mod source;
 
 pub use error::Error;

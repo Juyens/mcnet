@@ -302,6 +302,36 @@ Usage: mcnet[EXE] run --server <NAME> -- <COMMAND>...
 
 For more information, try '--help'.
 
+$ mcnet check
+? failed
+error: no bucket is configured
+   = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
+
+
+$ mcnet upload --dry-run
+? failed
+error: no bucket is configured
+   = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
+
+
+$ mcnet prune
+? failed
+error: no bucket is configured
+   = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
+
+
+$ mcnet fetch --server hub
+? failed
+error: there is no server hub
+   = help: check the name; the servers are the folders in servers/
+
+
+$ mcnet validate --bucket
+? failed
+error: no bucket is configured
+   = help: set the MCNET_BUCKET_ variables in the .env, or leave out --bucket
+
+
 $ mcnet init --dry-run new-network
 Would create servers/.gitkeep
 Would create manifests/.gitkeep

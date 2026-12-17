@@ -1,6 +1,9 @@
 //! Snapshot tests of the command line, human and JSON output.
 //! Run with `TRYCMD=overwrite` to update the snapshots after a change.
 
+#[path = "../../mcnet-core/tests/common/stub.rs"]
+mod stub;
+
 #[test]
 fn cli() {
     trycmd::TestCases::new()
@@ -252,4 +255,77 @@ fn run_fills_in_secrets_and_passes_the_exit_code_through() {
         stderr.contains("no value for CLI_TEST_RCON in .env"),
         "{stderr}"
     );
+}
+
+#[test]
+fn jars_go_to_the_bucket_and_come_back() {
+    let stub = stub::Stub::start();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    let jar = root.join("servers/lobby/files/paper.jar");
+
+    // Without a bucket, the bucket commands say so.
+    for command in ["check", "upload", "prune"] {
+        let (code, _, stderr) = mcnet_all(&root, &[command]);
+        assert_eq!(code, 1, "{command}");
+        assert!(stderr.contains("no bucket is configured"), "{stderr}");
+    }
+
+    let mut env = String::new();
+    for (name, value) in stub.variables() {
+        env.push_str(name);
+        env.push('=');
+        env.push_str(&value);
+        env.push('\n');
+    }
+    std::fs::write(root.join(".env"), env).unwrap();
+    let (code, stdout, stderr) = mcnet_all(&root, &["check", "--write"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(stdout, "bucket my-jars: read, write and delete access ok\n");
+
+    let (code, _, stderr) = mcnet_all(&root, &["upload"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("Uploaded servers/lobby/files/paper.jar"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(stub::SECRET_KEY));
+    assert_eq!(mcnet(&root, &["upload"]).1, "nothing to upload\n");
+    let (code, _, stderr) = mcnet_all(&root, &["validate", "--bucket"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("jar-no-url"), "{stderr}");
+
+    std::fs::remove_file(&jar).unwrap();
+    let (code, _, stderr) = mcnet_all(&root, &["fetch"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("from the bucket"), "{stderr}");
+    assert_eq!(std::fs::read(&jar).unwrap(), b"not a real jar");
+
+    // Every jar is pinned, so nothing is deleted; an unused one is.
+    assert_eq!(mcnet(&root, &["prune", "--yes"]).1, "nothing to prune\n");
+    let unused = format!("jars/{}.jar", "a".repeat(64));
+    stub.state
+        .lock()
+        .unwrap()
+        .objects
+        .insert(unused.clone(), b"old".to_vec());
+    let (code, _, stderr) = mcnet_all(&root, &["prune"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("needs confirmation"), "{stderr}");
+    let (code, _, stderr) = mcnet_all(&root, &["prune", "--yes"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("Deleted"), "{stderr}");
+    assert!(!stub.state.lock().unwrap().objects.contains_key(&unused));
 }
