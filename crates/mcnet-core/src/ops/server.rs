@@ -291,6 +291,7 @@ pub fn remove(
             "check the name; the servers are the folders in servers/",
         ));
     }
+    crate::lock::ensure_stopped(network, name)?;
     if !request.dry_run && !request.yes {
         let prompt = Prompt {
             message: format!("delete server {name} and all its files"),

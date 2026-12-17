@@ -42,6 +42,7 @@ pub fn add(
     resolvers: &Resolvers,
 ) -> Result<Report, Error> {
     let server = network.load_server(&request.server)?;
+    crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin add").dry_run(request.dry_run);
     let jar = fetch(
         &server,
@@ -147,6 +148,7 @@ pub fn update(
     resolvers: &Resolvers,
 ) -> Result<Report, Error> {
     let server = network.load_server(&request.server)?;
+    crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin update").dry_run(request.dry_run);
     let jar = fetch(
         &server,
@@ -255,6 +257,7 @@ pub fn remove(
     confirm: &dyn Confirm,
 ) -> Result<Report, Error> {
     let server = network.load_server(&request.server)?;
+    crate::lock::ensure_stopped(network, server.name())?;
     let name = server.name().clone();
     let Some(plugin) = server.plugin(&request.name).cloned() else {
         return Err(Error::invalid(

@@ -694,3 +694,31 @@ fn remove_needs_a_plugin_on_the_server() {
         )
     );
 }
+
+#[test]
+fn plugin_commands_refuse_a_running_server() {
+    let fixture = fixture();
+    add_luckperms(&fixture);
+    fixture.write("servers/survival/files/world/session.lock", "x");
+    let Some(_held) = common::hold_lock(
+        &fixture
+            .root()
+            .join("servers/survival/files/world/session.lock"),
+    ) else {
+        return;
+    };
+    let running = "server survival is running: servers/survival/files/world/session.lock is locked";
+    let source = download(&fixture, "Other.jar", &plugin_jar("Other", "1"));
+    let error = add(&fixture.network, &add_request(source), &Resolvers::new()).unwrap_err();
+    assert_eq!(error.to_string(), running);
+    let source = download(&fixture, "LP.jar", &plugin_jar("LuckPerms", "6"));
+    let error = update(&fixture.network, &update_request(source), &Resolvers::new()).unwrap_err();
+    assert_eq!(error.to_string(), running);
+    let error = remove(
+        &fixture.network,
+        &remove_request("LuckPerms", true),
+        &Always(Answer::Yes),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), running);
+}

@@ -75,6 +75,8 @@ pub enum Command {
     /// Regenerate or explain the rules of a server
     #[command(subcommand)]
     Rules(RulesCommand),
+    /// Start a server with its secrets filled in from the .env
+    Run(RunArgs),
     /// Check the network without changing it
     Validate {
         #[command(flatten)]
@@ -184,6 +186,22 @@ pub enum RulesCommand {
     },
 }
 
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The server to start
+    #[arg(long, value_name = "NAME")]
+    pub server: ServerName,
+    /// Start even when pinned files are missing or differ from their pin
+    #[arg(long)]
+    pub allow_missing: bool,
+    /// Start even when a world's session.lock is held
+    #[arg(long)]
+    pub force: bool,
+    /// The command that starts the server, run in its files/ folder
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
+}
+
 /// `--server <name>` or `--all`; every server when neither is given.
 #[derive(Debug, Args)]
 pub struct ServerSelection {
@@ -208,6 +226,7 @@ impl Command {
             Command::Plugin(PluginCommand::Remove { .. }) => "plugin remove",
             Command::Rules(RulesCommand::Sync { .. }) => "rules sync",
             Command::Rules(RulesCommand::Explain { .. }) => "rules explain",
+            Command::Run(_) => "run",
             Command::Validate { .. } => "validate",
             Command::Version => "version",
         }

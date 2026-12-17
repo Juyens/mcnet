@@ -370,3 +370,32 @@ fn remove_with_yes_does_not_ask() {
     .unwrap();
     assert!(!fixture.exists(&layout::server_dir(&name("survival"))));
 }
+
+#[test]
+fn remove_refuses_a_running_server() {
+    let fixture = Fixture::new();
+    add(&fixture.network, &add_request(&fixture, "survival")).unwrap();
+    fixture.write("servers/survival/files/world/session.lock", "x");
+    let Some(_held) = common::hold_lock(
+        &fixture
+            .root()
+            .join("servers/survival/files/world/session.lock"),
+    ) else {
+        return;
+    };
+    let error = remove(
+        &fixture.network,
+        &RemoveRequest {
+            name: name("survival"),
+            yes: true,
+            dry_run: false,
+        },
+        &Always(Answer::Yes),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "server survival is running: servers/survival/files/world/session.lock is locked"
+    );
+    assert!(fixture.exists("servers/survival/server.json"));
+}

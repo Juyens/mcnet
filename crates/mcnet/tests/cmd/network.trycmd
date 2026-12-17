@@ -261,6 +261,47 @@ error: .env.example is not a .jar file
    = help: pass a plugin jar
 
 
+$ mcnet run --server survival --dry-run -- ./start.sh
+? failed
+error[jar-missing]: the pinned file is not there
+  --> servers/survival/files/paper.jar
+   = help: put the pinned file in place, or pass --allow-missing
+
+error[jar-missing]: the pinned file is not there
+  --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
+   = help: put the pinned file in place, or pass --allow-missing
+
+error: run failed: 2 errors
+
+$ mcnet run --server survival --dry-run --allow-missing -- ./start.sh
+? failed
+error: no value for SURVIVAL_RCON_PASSWORD in .env
+   = help: add the missing variables; .env.example lists every declared one
+
+
+$ mcnet run --server survival --dry-run --allow-missing --env fake-values.txt -- ./start.sh
+warning[jar-missing]: the pinned file is not there
+  --> servers/survival/files/paper.jar
+
+warning[jar-missing]: the pinned file is not there
+  --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
+
+warning[gitignore-stale]: the .gitignore does not match the rules
+  --> servers/survival/files/.gitignore
+   = help: run mcnet rules sync --server survival
+
+   Would run ./start.sh in servers/survival/files/
+    Finished 1 change (dry run, nothing written)
+
+$ mcnet run --server survival
+? failed
+error: the following required arguments were not provided:
+  <COMMAND>...
+
+Usage: mcnet[EXE] run --server <NAME> -- <COMMAND>...
+
+For more information, try '--help'.
+
 $ mcnet init --dry-run new-network
 Would create servers/.gitkeep
 Would create manifests/.gitkeep

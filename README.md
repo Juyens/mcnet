@@ -8,8 +8,8 @@ Git and which are ignored, and which values are secrets kept out of Git as
 servers in production from that description.
 
 This is the Rust version of mcnet. It is under development: the network,
-its servers, their plugins and their rules work; deploying arrives in
-later stages.
+its servers, their plugins, their rules and running a server with its
+secrets work; deploying arrives in later stages.
 
 ## Install
 
@@ -26,6 +26,7 @@ mcnet server import ../old-survival --runtime paper.jar
 mcnet plugin add ~/Downloads/LuckPerms-Bukkit-5.5.95.jar --server old-survival
 mcnet rules explain plugins/LuckPerms/config.yml --server old-survival
 mcnet validate
+mcnet run --server old-survival -- ./start.sh
 ```
 
 ## Commands
@@ -41,6 +42,7 @@ mcnet validate
 | `plugin remove <name>` | Removes a plugin and the files its rules own, after confirmation. |
 | `rules sync` | Regenerates each server's `.gitignore` from its rules. |
 | `rules explain <path>` | Says which rule decides a file and why. |
+| `run --server <name> -- <command>` | Writes the secret values from the `.env`, runs the command in the server's `files/` folder and puts the `${VARIABLE}` placeholders back when it ends. |
 | `validate` | Checks the network without changing it. |
 | `version` | Shows the version and build information. |
 

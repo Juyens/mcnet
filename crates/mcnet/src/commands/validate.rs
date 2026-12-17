@@ -21,5 +21,5 @@ pub fn run(servers: &ServerSelection, global: &GlobalOptions) -> anyhow::Result<
     } else {
         String::new()
     };
-    Ok(Output { report, stdout })
+    Ok(Output::new(report, stdout))
 }

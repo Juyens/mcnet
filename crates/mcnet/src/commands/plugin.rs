@@ -46,7 +46,7 @@ pub fn run(command: &PluginCommand, global: &GlobalOptions) -> anyhow::Result<Ou
                     data["plugin"].as_str().unwrap_or_default(),
                     data["version"].as_str().unwrap_or_default()
                 );
-                return Ok(Output { report, stdout });
+                return Ok(Output::new(report, stdout));
             }
             report
         }

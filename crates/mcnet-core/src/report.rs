@@ -47,6 +47,8 @@ pub enum Code {
     GitignoreStale,
     /// A value that looks like a secret in a file tracked by Git.
     SecretPlaintext,
+    /// A declared secret whose file or key is not there.
+    SecretMissing,
     /// A jar whose hash differs from its pin.
     JarHashMismatch,
     /// A pinned jar that is not there.
@@ -90,6 +92,8 @@ pub enum Code {
     Pin,
     /// A pin taken out of `server.json`.
     Unpin,
+    /// A server started by `mcnet run`.
+    Run,
     /// A file changed.
     Update,
     /// A file written.
@@ -103,6 +107,7 @@ impl Code {
             Code::NoRule => "no-rule",
             Code::GitignoreStale => "gitignore-stale",
             Code::SecretPlaintext => "secret-plaintext",
+            Code::SecretMissing => "secret-missing",
             Code::JarHashMismatch => "jar-hash-mismatch",
             Code::JarMissing => "jar-missing",
             Code::RuleUnused => "rule-unused",
@@ -124,6 +129,7 @@ impl Code {
             Code::Move => "move",
             Code::Pin => "pin",
             Code::Unpin => "unpin",
+            Code::Run => "run",
             Code::Update => "update",
             Code::Write => "write",
         }
@@ -139,6 +145,7 @@ impl Code {
             Code::Move => ("Moved", "Would move"),
             Code::Pin => ("Pinned", "Would pin"),
             Code::Unpin => ("Unpinned", "Would unpin"),
+            Code::Run => ("Running", "Would run"),
             Code::Update => ("Updated", "Would update"),
             Code::Write => ("Wrote", "Would write"),
             _ => return None,
@@ -382,6 +389,7 @@ mod tests {
             Code::NoRule,
             Code::GitignoreStale,
             Code::SecretPlaintext,
+            Code::SecretMissing,
             Code::JarHashMismatch,
             Code::JarMissing,
             Code::RuleUnused,
@@ -403,6 +411,7 @@ mod tests {
             Code::Move,
             Code::Pin,
             Code::Unpin,
+            Code::Run,
             Code::Update,
             Code::Write,
         ] {
@@ -417,6 +426,7 @@ mod tests {
                         | Code::Move
                         | Code::Pin
                         | Code::Unpin
+                        | Code::Run
                         | Code::Update
                         | Code::Write
                 )

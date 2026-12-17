@@ -80,7 +80,7 @@ pub fn emit(output: &Output, options: Options) -> io::Result<()> {
     // Diagnostics first, so the result (such as "validation passed") is the
     // last thing on a terminal that shows both streams.
     let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
-    human(&output.report, options.verbosity, &mut stderr)?;
+    human(&output.report, output.shown, options.verbosity, &mut stderr)?;
     stderr.flush()?;
     let mut stdout = AutoStream::new(io::stdout().lock(), options.color);
     stdout.write_all(output.stdout.as_bytes())?;
@@ -111,10 +111,27 @@ fn help(error: &anyhow::Error) -> Option<String> {
     })
 }
 
-/// Writes the items of a report for people: changes as status lines,
-/// problems as diagnostics, and a closing summary.
-pub fn human(report: &Report, verbosity: Verbosity, out: &mut dyn Write) -> io::Result<()> {
-    for item in report.items() {
+/// Writes the items of a report for people, from item `from` on: changes
+/// as status lines, problems as diagnostics, and a closing summary.
+pub fn human(
+    report: &Report,
+    from: usize,
+    verbosity: Verbosity,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    items(report, from, verbosity, out)?;
+    summary(report, from, verbosity, out)
+}
+
+/// Writes the items of a report from item `from` on, without a summary,
+/// for what a command shows before it goes on.
+pub fn items(
+    report: &Report,
+    from: usize,
+    verbosity: Verbosity,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    for item in report.items().iter().skip(from) {
         if !verbosity.shows(item.level) {
             continue;
         }
@@ -125,7 +142,7 @@ pub fn human(report: &Report, verbosity: Verbosity, out: &mut dyn Write) -> io::
             Level::Info => problem(item, "info", EMPHASIS, out)?,
         }
     }
-    summary(report, verbosity, out)
+    Ok(())
 }
 
 fn change(item: &Item, dry_run: bool, out: &mut dyn Write) -> io::Result<()> {
@@ -163,7 +180,14 @@ fn problem(item: &Item, label: &str, style: Style, out: &mut dyn Write) -> io::R
     writeln!(out)
 }
 
-fn summary(report: &Report, verbosity: Verbosity, out: &mut dyn Write) -> io::Result<()> {
+/// Errors and warnings count from the start; changes only from `from`
+/// on, so changes shown earlier are not summed up again.
+fn summary(
+    report: &Report,
+    from: usize,
+    verbosity: Verbosity,
+    out: &mut dyn Write,
+) -> io::Result<()> {
     let found = |level| {
         report
             .items()
@@ -183,7 +207,12 @@ fn summary(report: &Report, verbosity: Verbosity, out: &mut dyn Write) -> io::Re
             report.command()
         );
     }
-    let changes = report.count(Level::Change);
+    let changes = report
+        .items()
+        .iter()
+        .skip(from)
+        .filter(|item| item.level == Level::Change)
+        .count();
     if changes > 0 && verbosity != Verbosity::Quiet {
         let counts = plural(changes, "change");
         let verb = "Finished";
@@ -215,7 +244,7 @@ mod tests {
 
     fn render(report: &Report, verbosity: Verbosity) -> (String, String) {
         let mut out = Vec::new();
-        human(report, verbosity, &mut out).unwrap();
+        human(report, 0, verbosity, &mut out).unwrap();
         let raw = String::from_utf8(out).unwrap();
         let plain = anstream::adapter::strip_str(&raw).to_string();
         (plain, raw)
@@ -351,7 +380,7 @@ Would update servers/survival/files/.gitignore
         let mut stripped = Vec::new();
         {
             let mut never = AutoStream::new(&mut stripped, ColorChoice::Never);
-            human(&validate_report(), Verbosity::Normal, &mut never).unwrap();
+            human(&validate_report(), 0, Verbosity::Normal, &mut never).unwrap();
         }
         assert_eq!(String::from_utf8(stripped).unwrap(), plain);
     }

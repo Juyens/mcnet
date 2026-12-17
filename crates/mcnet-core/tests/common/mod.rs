@@ -101,3 +101,50 @@ pub fn changes(report: &Report) -> Vec<(Code, String)> {
         })
         .collect()
 }
+
+/// Holds a lock on a file the way a running Minecraft server does, until
+/// dropped. `None` when the platform cannot take it here (Unix without
+/// `python3`).
+pub struct HeldLock {
+    #[cfg(windows)]
+    _file: std::fs::File,
+    #[cfg(unix)]
+    child: std::process::Child,
+}
+
+#[cfg_attr(windows, allow(clippy::unnecessary_wraps))]
+pub fn hold_lock(path: &Path) -> Option<HeldLock> {
+    #[cfg(windows)]
+    {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.lock().unwrap();
+        Some(HeldLock { _file: file })
+    }
+    #[cfg(unix)]
+    {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        // fcntl locks belong to a process, so another one must hold it.
+        let script = "import fcntl, sys\nf = open(sys.argv[1], 'r+')\nfcntl.lockf(f, fcntl.LOCK_EX)\nprint('locked', flush=True)\nsys.stdin.read()\n";
+        let mut child = Command::new("python3")
+            .args(["-c", script])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        Some(HeldLock { child })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
