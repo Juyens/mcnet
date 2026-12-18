@@ -1,6 +1,7 @@
 //! One module per command. Each takes a request and returns a report.
 
 pub mod bucket;
+pub mod deploy;
 pub mod init;
 pub mod plugin;
 pub mod rules;

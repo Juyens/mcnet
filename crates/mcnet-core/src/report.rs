@@ -108,6 +108,10 @@ pub enum Code {
     Update,
     /// A file written.
     Write,
+    /// A server built for production.
+    Deploy,
+    /// A source folder with changes not committed.
+    Uncommitted,
 }
 
 impl Code {
@@ -147,6 +151,8 @@ impl Code {
             Code::Fetch => "fetch",
             Code::Update => "update",
             Code::Write => "write",
+            Code::Deploy => "deploy",
+            Code::Uncommitted => "uncommitted",
         }
     }
 
@@ -165,6 +171,7 @@ impl Code {
             Code::Fetch => ("Fetched", "Would fetch"),
             Code::Update => ("Updated", "Would update"),
             Code::Write => ("Wrote", "Would write"),
+            Code::Deploy => ("Deployed", "Would deploy"),
             _ => return None,
         })
     }
@@ -436,6 +443,8 @@ mod tests {
             Code::Fetch,
             Code::Update,
             Code::Write,
+            Code::Deploy,
+            Code::Uncommitted,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), code.as_str());
             assert_eq!(
@@ -453,6 +462,7 @@ mod tests {
                         | Code::Fetch
                         | Code::Update
                         | Code::Write
+                        | Code::Deploy
                 )
             );
         }

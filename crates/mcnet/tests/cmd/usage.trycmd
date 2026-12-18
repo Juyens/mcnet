@@ -17,6 +17,7 @@ Commands:
   upload    Upload the pinned jars the bucket does not have
   fetch     Put in place the pinned files that are missing or changed
   prune     Delete from the bucket the jars no server pins
+  deploy    Build servers for production from a network folder or a Git url
   validate  Check the network without changing it
   version   Show the version and build information
   help      Print this message or the help of the given subcommand(s)

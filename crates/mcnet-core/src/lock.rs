@@ -22,15 +22,20 @@ pub const SESSION_LOCK: &str = "session.lock";
 pub fn running(network: &Network, server: &ServerName) -> Result<Option<String>, Error> {
     let files = layout::files_dir(server);
     network.check_path(&files)?;
-    let dir = network.path(&files);
-    let entries = match std::fs::read_dir(&dir) {
+    Ok(running_in(&network.path(&files))?.map(|lock| format!("{files}/{lock}")))
+}
+
+/// The `session.lock` held in a server folder, relative to it, if any.
+/// Only the folders directly in `dir` are worlds.
+pub fn running_in(dir: &Path) -> Result<Option<String>, Error> {
+    let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::io("read", &dir, error)),
+        Err(error) => return Err(Error::io("read", dir, error)),
     };
     let mut worlds = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(Error::io_with("read", &dir))?;
+        let entry = entry.map_err(Error::io_with("read", dir))?;
         let kind = entry
             .file_type()
             .map_err(Error::io_with("read", &entry.path()))?;
@@ -46,7 +51,7 @@ pub fn running(network: &Network, server: &ServerName) -> Result<Option<String>,
             _ => continue,
         }
         if is_locked(&path).map_err(Error::io_with("check", &path))? {
-            return Ok(Some(format!("{files}/{world}/{SESSION_LOCK}")));
+            return Ok(Some(format!("{world}/{SESSION_LOCK}")));
         }
     }
     Ok(None)

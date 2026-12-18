@@ -227,7 +227,7 @@ fn prepare(
 
 /// `text` with each secret set to its value, or to its placeholder when
 /// `values` is `None`.
-fn fill(
+pub(crate) fn fill(
     file: &str,
     text: &str,
     secrets: &[Secret],
