@@ -53,8 +53,8 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 
 ## Documentation
 
-Guides and the full reference are in
-[Juyens/mcnet-docs](https://github.com/Juyens/mcnet-docs).
+Guides and the full reference are at https://juyens.github.io/mcnet-docs/
+(source in [Juyens/mcnet-docs](https://github.com/Juyens/mcnet-docs)).
 
 ## Development
 
