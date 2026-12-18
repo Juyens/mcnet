@@ -47,6 +47,7 @@ mcnet run --server old-survival -- ./start.sh
 | `upload` | Uploads the pinned jars the bucket does not have. |
 | `fetch` | Puts missing or changed pinned files in place, from this machine, the bucket or their `url`. |
 | `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
+| `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`: git files, pinned jars and real secret values. |
 | `validate [--bucket]` | Checks the network without changing it; `--bucket` also requires every jar to be in the bucket. |
 | `version` | Shows the version and build information. |
 
@@ -67,6 +68,20 @@ mcnet plugin add modrinth:luckperms@5.5.95 --loader paper --server old-survival
 
 Without `@<version>` they take the newest release for the server's Minecraft
 version. A local jar that Modrinth knows gets its public `url` pinned too.
+
+## Deploy
+
+```sh
+mcnet deploy git@github.com:owner/network.git --server survival --to /srv/minecraft --env /srv/minecraft/.env
+```
+
+Each server becomes `<to>/<server>/` with the files its rules send to Git,
+its pinned jars (from the bucket or their `url`, checked by hash) and its
+secrets filled in from `--env` and the environment. A url is cloned with the
+system Git, using its own authentication; never put a token in the url.
+Nothing is written unless every jar and every value is there. A folder with
+content needs `--overwrite`, which writes over it and deletes nothing: only a
+pinned plugin's other jars move to `plugins/.old/`.
 
 ## Bucket
 

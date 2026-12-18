@@ -111,6 +111,24 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Build servers for production from a network folder or a Git url
+    Deploy {
+        /// The network's folder, or the url of its repository
+        #[arg(value_name = "FOLDER|GIT_URL")]
+        source: String,
+        /// A server to deploy; repeat it for more
+        #[arg(long = "server", value_name = "NAME", required = true)]
+        servers: Vec<ServerName>,
+        /// The folder that gets one folder per server
+        #[arg(long, value_name = "FOLDER")]
+        to: PathBuf,
+        /// The branch or tag to clone
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Write over servers that are already there; nothing is deleted
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Check the network without changing it
     Validate {
         #[command(flatten)]
@@ -271,6 +289,7 @@ impl Command {
             Command::Upload { .. } => "upload",
             Command::Fetch { .. } => "fetch",
             Command::Prune { .. } => "prune",
+            Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
             Command::Version => "version",
         }
@@ -298,6 +317,19 @@ mod tests {
             .unwrap();
         assert!(app.global.dry_run);
         assert_eq!(app.global.network, Some(PathBuf::from("net")));
+    }
+
+    #[test]
+    fn deploy_takes_several_servers_and_needs_one() {
+        let app = App::try_parse_from([
+            "mcnet", "deploy", "net", "--server", "hub", "--server", "survival", "--to", "out",
+        ])
+        .unwrap();
+        let Command::Deploy { servers, .. } = app.command else {
+            panic!("not deploy");
+        };
+        assert_eq!(servers.len(), 2);
+        assert!(App::try_parse_from(["mcnet", "deploy", "net", "--to", "out"]).is_err());
     }
 
     #[test]

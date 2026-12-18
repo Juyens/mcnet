@@ -407,3 +407,77 @@ fn jars_go_to_the_bucket_and_come_back() {
     assert!(stderr.contains("Deleted"), "{stderr}");
     assert!(!stub.state.lock().unwrap().objects.contains_key(&unused));
 }
+
+#[test]
+fn deploy_builds_a_server_with_production_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    std::fs::write(
+        root.join("manifests/lobby/server.rules.json"),
+        r#"{ "manifestVersion": 1,
+  "rules": [{ "path": "server.properties", "to": "git" }],
+  "secrets": [{ "file": "server.properties", "key": "rcon.password", "env": "CLI_DEPLOY_RCON" }] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("servers/lobby/files/server.properties"),
+        "rcon.password=${CLI_DEPLOY_RCON}\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "CLI_DEPLOY_RCON=fake-development\n").unwrap();
+    let production_env = temp.path().join("production.env");
+    std::fs::write(&production_env, "CLI_DEPLOY_RCON=fake-production\n").unwrap();
+    let to = temp.path().join("srv");
+    let deploy = |extra: &[&str], environment: Option<&str>| {
+        let mut command = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"));
+        command
+            .args(["deploy", root.to_str().unwrap(), "--server", "lobby"])
+            .args(["--to", to.to_str().unwrap()])
+            .args(extra)
+            .env(NO_MODRINTH.0, NO_MODRINTH.1)
+            .env_remove("CLI_DEPLOY_RCON")
+            .current_dir(temp.path())
+            .stdin(std::process::Stdio::null());
+        if let Some(value) = environment {
+            command.env("CLI_DEPLOY_RCON", value);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let deployed = || std::fs::read_to_string(to.join("lobby/server.properties")).unwrap();
+
+    let env = ["--env", production_env.to_str().unwrap()];
+    let (code, stderr) = deploy(&env, None);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("Deployed lobby to "), "{stderr}");
+    assert!(!stderr.contains("fake-"), "{stderr}");
+    assert_eq!(deployed(), "rcon.password=fake-production\n");
+    assert!(to.join("lobby/paper.jar").is_file());
+
+    let (code, stderr) = deploy(&env, Some("fake-environment"));
+    assert_eq!(code, 1);
+    assert!(stderr.contains("is not empty"), "{stderr}");
+    let overwrite = [env[0], env[1], "--overwrite"];
+    let (code, stderr) = deploy(&overwrite, Some("fake-environment"));
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("fake-"), "{stderr}");
+    assert_eq!(deployed(), "rcon.password=fake-environment\n");
+
+    let (code, stderr) = deploy(&["--network", "x", "--overwrite"], None);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("deploy takes the network as its first argument"));
+}
