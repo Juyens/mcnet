@@ -1,0 +1,22 @@
+{
+  "$schema": "../../schema/server.schema.json",
+  "serverVersion": 1,
+  "name": "survival",
+  "minecraft": "26.3",
+  "runtime": [
+    {
+      "path": "paper.jar",
+      "version": "26.3-277",
+      "sha256": "7b1ede07ecd07adea3b6fa1f6438a4e05c9ad7884306f9f91529e702be66c425",
+      "url": "https://fill-data.papermc.io/v1/objects/paper.jar"
+    }
+  ],
+  "plugins": [
+    {
+      "name": "LuckPerms",
+      "path": "plugins/LuckPerms-Bukkit-5.5.95.jar",
+      "version": "5.5.95",
+      "sha256": "f559bad1effa0eaa00f44191d13512dcce962f271186043ed7ee1c10f39f36cf"
+    }
+  ]
+}

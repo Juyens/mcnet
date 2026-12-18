@@ -1,0 +1,483 @@
+//! Snapshot tests of the command line, human and JSON output.
+//! Run with `TRYCMD=overwrite` to update the snapshots after a change.
+
+#[path = "../../mcnet-core/tests/common/modrinth.rs"]
+mod mr;
+#[path = "../../mcnet-core/tests/common/stub.rs"]
+mod stub;
+
+/// Where mcnet looks for Modrinth unless a test starts a stub: nothing
+/// listens there, so no test reaches the real API.
+const NO_MODRINTH: (&str, &str) = ("MCNET_MODRINTH_API", "http://127.0.0.1:1/v2");
+
+#[test]
+fn cli() {
+    trycmd::TestCases::new()
+        .env(NO_MODRINTH.0, NO_MODRINTH.1)
+        .register_bin("mcnet", trycmd::cargo::cargo_bin!("mcnet"))
+        .case("tests/cmd/*.trycmd");
+}
+
+/// Runs mcnet in `dir` and returns its exit code and stdout.
+fn mcnet(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
+    mcnet_with(NO_MODRINTH.1, dir, args)
+}
+
+/// `mcnet` with the Modrinth API at `api`.
+fn mcnet_with(api: &str, dir: &std::path::Path, args: &[&str]) -> (i32, String) {
+    let output = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"))
+        .args(args)
+        .env(NO_MODRINTH.0, api)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+    )
+}
+
+#[test]
+fn a_server_goes_through_init_add_sync_validate_and_remove() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let (code, _) = mcnet(
+        &root,
+        &[
+            "server",
+            "add",
+            "lobby",
+            "--minecraft",
+            "26.3",
+            "--runtime",
+            runtime.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(root.join("servers/lobby/files/paper.jar").is_file());
+    assert!(root.join("servers/lobby/files/.gitignore").is_file());
+
+    let (code, stdout) = mcnet(&root, &["rules", "sync"]);
+    assert_eq!((code, stdout.as_str()), (0, ""));
+    let (code, stdout) = mcnet(&root, &["validate"]);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.starts_with("validation passed"), "{stdout}");
+
+    // Without a terminal and without --yes nothing is deleted.
+    assert_eq!(mcnet(&root, &["server", "remove", "lobby"]).0, 1);
+    assert!(root.join("servers/lobby").is_dir());
+    assert_eq!(mcnet(&root, &["server", "remove", "lobby", "--yes"]).0, 0);
+    assert!(!root.join("servers/lobby").exists());
+    assert!(!root.join("manifests/lobby").exists());
+}
+
+/// A Bukkit plugin jar.
+fn plugin_jar(name: &str, version: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file("plugin.yml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writeln!(writer, "name: {name}\nversion: {version}\nmain: a.B").unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_plugin_goes_through_add_update_and_remove() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    std::fs::write(temp.path().join("LP-1.jar"), plugin_jar("LuckPerms", "1")).unwrap();
+    std::fs::write(temp.path().join("LP-2.jar"), plugin_jar("LuckPerms", "2")).unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let path = |file: &str| temp.path().join(file).to_str().unwrap().to_owned();
+    let server = ["--server", "lobby"];
+    assert_eq!(
+        mcnet(
+            &root,
+            &["server", "add", "lobby", "--runtime", &path("paper.jar")]
+        )
+        .0,
+        0
+    );
+
+    let (code, stdout) = mcnet(
+        &root,
+        &[&["plugin", "add", &path("LP-1.jar")][..], &server].concat(),
+    );
+    assert_eq!(code, 0, "{stdout}");
+    assert!(root.join("servers/lobby/files/plugins/LP-1.jar").is_file());
+    assert!(
+        root.join("manifests/lobby/plugins/LuckPerms.json")
+            .is_file()
+    );
+
+    let (code, stdout) = mcnet(
+        &root,
+        &[&["plugin", "update", &path("LP-2.jar")][..], &server].concat(),
+    );
+    assert_eq!(code, 0, "{stdout}");
+    assert!(!root.join("servers/lobby/files/plugins/LP-1.jar").exists());
+    assert!(root.join("servers/lobby/files/plugins/LP-2.jar").is_file());
+
+    let (code, stdout) = mcnet(
+        &root,
+        &[&["plugin", "update", &path("LP-2.jar")][..], &server].concat(),
+    );
+    assert_eq!(
+        (code, stdout.as_str()),
+        (0, "LuckPerms 2 is already pinned to this jar\n")
+    );
+
+    let (code, stdout) = mcnet(&root, &["validate", "--json"]);
+    assert_eq!(code, 0, "{stdout}");
+
+    // Without a terminal and without --yes nothing is deleted.
+    assert_eq!(
+        mcnet(
+            &root,
+            &[&["plugin", "remove", "LuckPerms"][..], &server].concat()
+        )
+        .0,
+        1
+    );
+    assert!(root.join("servers/lobby/files/plugins/LP-2.jar").is_file());
+    let (code, _) = mcnet(
+        &root,
+        &[&["plugin", "remove", "LuckPerms", "--yes"][..], &server].concat(),
+    );
+    assert_eq!(code, 0);
+    assert!(!root.join("servers/lobby/files/plugins/LP-2.jar").exists());
+    assert!(!root.join("manifests/lobby/plugins/LuckPerms.json").exists());
+}
+
+#[test]
+fn a_plugin_comes_from_modrinth_and_keeps_its_url() {
+    let stub = stub::Stub::start();
+    mr::serve_loaders(&stub);
+    let jar = plugin_jar("LuckPerms", "1");
+    let version = mr::version(
+        &stub,
+        "k",
+        "1",
+        "release",
+        "2026-01-01T00:00:00Z",
+        "LP-1.jar",
+        &jar,
+    );
+    mr::serve(
+        &stub,
+        "/project/luckperms/version",
+        &serde_json::Value::from(vec![version.clone()]),
+    );
+    mr::serve(
+        &stub,
+        &format!("/version_file/{}", mr::sha512(&jar)),
+        &version,
+    );
+    let api = mr::api(&stub);
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    std::fs::write(temp.path().join("LP-1.jar"), &jar).unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let runtime = runtime.to_str().unwrap();
+    let local = temp.path().join("LP-1.jar");
+    let local = local.to_str().unwrap();
+    for server in ["lobby", "survival"] {
+        let args = ["server", "add", server, "--runtime", runtime];
+        assert_eq!(mcnet(&root, &args).0, 0);
+    }
+    let url = format!("{}/files/LP-1.jar", stub.url);
+    let pinned = |server: &str| {
+        std::fs::read_to_string(root.join(format!("servers/{server}/server.json"))).unwrap()
+    };
+
+    let add = [
+        "plugin",
+        "add",
+        "modrinth:luckperms@1",
+        "--loader",
+        "paper",
+        "--server",
+        "lobby",
+    ];
+    let (code, stdout) = mcnet_with(&api, &root, &add);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(root.join("servers/lobby/files/plugins/LP-1.jar").is_file());
+    assert!(pinned("lobby").contains(&url));
+
+    let add = ["plugin", "add", local, "--server", "survival"];
+    let (code, stdout) = mcnet_with(&api, &root, &add);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(pinned("survival").contains(&url));
+}
+
+/// Runs mcnet in `dir` and returns its exit code, stdout and stderr.
+fn mcnet_all(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let output = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"))
+        .args(args)
+        .env(NO_MODRINTH.0, NO_MODRINTH.1)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// A command that prints a file and ends with `code`.
+fn show_and_exit(file: &str, code: u8) -> Vec<String> {
+    if cfg!(windows) {
+        ["cmd", "/c", &format!("type {file} & exit {code}")]
+            .map(str::to_owned)
+            .to_vec()
+    } else {
+        ["sh", "-c", &format!("cat {file}; exit {code}")]
+            .map(str::to_owned)
+            .to_vec()
+    }
+}
+
+#[test]
+fn run_fills_in_secrets_and_passes_the_exit_code_through() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    std::fs::write(
+        root.join("manifests/lobby/server.rules.json"),
+        r#"{ "manifestVersion": 1,
+  "rules": [{ "path": "server.properties", "to": "git" }],
+  "secrets": [{ "file": "server.properties", "key": "rcon.password", "env": "CLI_TEST_RCON" }] }"#,
+    )
+    .unwrap();
+    let properties = "motd=Lobby\nrcon.password=${CLI_TEST_RCON}\n";
+    std::fs::write(
+        root.join("servers/lobby/files/server.properties"),
+        properties,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "CLI_TEST_RCON=fake-cli-value\n").unwrap();
+    std::fs::write(
+        root.join(".env.example"),
+        "# Secret values for mcnet run.\nCLI_TEST_RCON=\n",
+    )
+    .unwrap();
+    assert_eq!(mcnet(&root, &["rules", "sync"]).0, 0);
+
+    let mut args = vec!["run", "--server", "lobby", "--"];
+    let command = show_and_exit("server.properties", 3);
+    args.extend(command.iter().map(String::as_str));
+    let (code, stdout, stderr) = mcnet_all(&root, &args);
+    assert_eq!(code, 3, "{stderr}");
+    // The server saw the value; the file holds the placeholder again.
+    assert!(stdout.contains("rcon.password=fake-cli-value"), "{stdout}");
+    assert!(stderr.contains("Running"), "{stderr}");
+    assert!(!stderr.contains("fake-cli-value"), "{stderr}");
+    let after =
+        std::fs::read_to_string(root.join("servers/lobby/files/server.properties")).unwrap();
+    assert_eq!(after, properties);
+
+    // With --json, the server's output goes to stderr and stdout is JSON.
+    let mut args = vec!["--json", "run", "--server", "lobby", "--"];
+    let command = show_and_exit("server.properties", 0);
+    args.extend(command.iter().map(String::as_str));
+    let (code, stdout, stderr) = mcnet_all(&root, &args);
+    assert_eq!(code, 0, "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert!(stderr.contains("rcon.password=fake-cli-value"));
+    assert!(!stdout.contains("fake-cli-value"));
+
+    // A command that cannot start leaves the placeholder too.
+    let (code, _, stderr) = mcnet_all(
+        &root,
+        &["run", "--server", "lobby", "--", "./missing-start"],
+    );
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cannot start"), "{stderr}");
+    let after =
+        std::fs::read_to_string(root.join("servers/lobby/files/server.properties")).unwrap();
+    assert_eq!(after, properties);
+
+    // A missing variable stops it before the server starts.
+    std::fs::write(root.join(".env"), "OTHER=x\n").unwrap();
+    let (code, _, stderr) = mcnet_all(
+        &root,
+        &["run", "--server", "lobby", "--", "./missing-start"],
+    );
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("no value for CLI_TEST_RCON in .env"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn jars_go_to_the_bucket_and_come_back() {
+    let stub = stub::Stub::start();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    let jar = root.join("servers/lobby/files/paper.jar");
+
+    // Without a bucket, the bucket commands say so.
+    for command in ["check", "upload", "prune"] {
+        let (code, _, stderr) = mcnet_all(&root, &[command]);
+        assert_eq!(code, 1, "{command}");
+        assert!(stderr.contains("no bucket is configured"), "{stderr}");
+    }
+
+    let mut env = String::new();
+    for (name, value) in stub.variables() {
+        env.push_str(name);
+        env.push('=');
+        env.push_str(&value);
+        env.push('\n');
+    }
+    std::fs::write(root.join(".env"), env).unwrap();
+    let (code, stdout, stderr) = mcnet_all(&root, &["check", "--write"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(stdout, "bucket my-jars: read, write and delete access ok\n");
+
+    let (code, _, stderr) = mcnet_all(&root, &["upload"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("Uploaded servers/lobby/files/paper.jar"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(stub::SECRET_KEY));
+    assert_eq!(mcnet(&root, &["upload"]).1, "nothing to upload\n");
+    let (code, _, stderr) = mcnet_all(&root, &["validate", "--bucket"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("jar-no-url"), "{stderr}");
+
+    std::fs::remove_file(&jar).unwrap();
+    let (code, _, stderr) = mcnet_all(&root, &["fetch"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("from the bucket"), "{stderr}");
+    assert_eq!(std::fs::read(&jar).unwrap(), b"not a real jar");
+
+    // Every jar is pinned, so nothing is deleted; an unused one is.
+    assert_eq!(mcnet(&root, &["prune", "--yes"]).1, "nothing to prune\n");
+    let unused = format!("jars/{}.jar", "a".repeat(64));
+    stub.state
+        .lock()
+        .unwrap()
+        .objects
+        .insert(unused.clone(), b"old".to_vec());
+    let (code, _, stderr) = mcnet_all(&root, &["prune"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("needs confirmation"), "{stderr}");
+    let (code, _, stderr) = mcnet_all(&root, &["prune", "--yes"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("Deleted"), "{stderr}");
+    assert!(!stub.state.lock().unwrap().objects.contains_key(&unused));
+}
+
+#[test]
+fn deploy_builds_a_server_with_production_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    std::fs::write(
+        root.join("manifests/lobby/server.rules.json"),
+        r#"{ "manifestVersion": 1,
+  "rules": [{ "path": "server.properties", "to": "git" }],
+  "secrets": [{ "file": "server.properties", "key": "rcon.password", "env": "CLI_DEPLOY_RCON" }] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("servers/lobby/files/server.properties"),
+        "rcon.password=${CLI_DEPLOY_RCON}\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "CLI_DEPLOY_RCON=fake-development\n").unwrap();
+    let production_env = temp.path().join("production.env");
+    std::fs::write(&production_env, "CLI_DEPLOY_RCON=fake-production\n").unwrap();
+    let to = temp.path().join("srv");
+    let deploy = |extra: &[&str], environment: Option<&str>| {
+        let mut command = std::process::Command::new(trycmd::cargo::cargo_bin!("mcnet"));
+        command
+            .args(["deploy", root.to_str().unwrap(), "--server", "lobby"])
+            .args(["--to", to.to_str().unwrap()])
+            .args(extra)
+            .env(NO_MODRINTH.0, NO_MODRINTH.1)
+            .env_remove("CLI_DEPLOY_RCON")
+            .current_dir(temp.path())
+            .stdin(std::process::Stdio::null());
+        if let Some(value) = environment {
+            command.env("CLI_DEPLOY_RCON", value);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let deployed = || std::fs::read_to_string(to.join("lobby/server.properties")).unwrap();
+
+    let env = ["--env", production_env.to_str().unwrap()];
+    let (code, stderr) = deploy(&env, None);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("Deployed lobby to "), "{stderr}");
+    assert!(!stderr.contains("fake-"), "{stderr}");
+    assert_eq!(deployed(), "rcon.password=fake-production\n");
+    assert!(to.join("lobby/paper.jar").is_file());
+
+    let (code, stderr) = deploy(&env, Some("fake-environment"));
+    assert_eq!(code, 1);
+    assert!(stderr.contains("is not empty"), "{stderr}");
+    let overwrite = [env[0], env[1], "--overwrite"];
+    let (code, stderr) = deploy(&overwrite, Some("fake-environment"));
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("fake-"), "{stderr}");
+    assert_eq!(deployed(), "rcon.password=fake-environment\n");
+
+    let (code, stderr) = deploy(&["--network", "x", "--overwrite"], None);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("deploy takes the network as its first argument"));
+}

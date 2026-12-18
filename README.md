@@ -1,0 +1,63 @@
+# mcnet
+
+mcnet describes a Minecraft server network in a Git repository: which files
+make up each server, pinned by SHA-256, which of them are versioned, and
+which values are secrets kept out of Git. It runs a server locally with its
+secrets filled in, and builds the servers you ask for in production from
+that description.
+
+## Install
+
+From a clone of this repository, with a current stable Rust and a C compiler:
+
+```sh
+cargo install --path crates/mcnet --locked
+```
+
+Or download `mcnet-x86_64-linux` or `mcnet-x86_64-windows.exe` from the
+[releases](https://github.com/Juyens/mcnet-rust/releases), rename it to
+`mcnet` (`mcnet.exe` on Windows) and put it in your `PATH`. On Linux, make it
+executable with `chmod +x mcnet`.
+
+## Example
+
+```sh
+mcnet init my-network; cd my-network
+mcnet server import ../old-survival --runtime paper.jar
+mcnet validate   # then add rules in manifests/ and run: mcnet rules sync
+mcnet run --server old-survival -- java -jar paper.jar nogui
+mcnet deploy . --server old-survival --to /srv/minecraft
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init [folder]` | Creates the folders and files of a new network. |
+| `server add <name>` | Creates a server with its runtime pinned and empty rules. |
+| `server import <folder>` | Copies an existing server folder in and pins its jars. |
+| `server remove <name>` | Deletes a server and its manifests, after confirmation. |
+| `plugin add <jar>` | Pins a plugin jar, from a file or Modrinth, with an empty manifest. |
+| `plugin update <jar>` | Replaces a plugin's jar; its manifest stays. |
+| `plugin remove <name>` | Removes a plugin and the files its rules own, after confirmation. |
+| `rules sync` | Regenerates each server's `.gitignore` from its rules. |
+| `rules explain <path>` | Says which rule decides a file and why. |
+| `run --server <name> -- <command>` | Runs a server with its secrets filled in, then puts the placeholders back. |
+| `check [--write]` | Checks access to the jar bucket. |
+| `upload` | Uploads the pinned jars the bucket does not have. |
+| `fetch` | Puts missing or changed pinned files in place. |
+| `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
+| `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
+| `validate` | Checks the network without changing it. |
+| `version` | Shows the version and build information. |
+
+## Documentation
+
+Guides and the full reference are in
+[Juyens/mcnet-rust-docs](https://github.com/Juyens/mcnet-rust-docs).
+
+## Development
+
+`crates/mcnet-core` is the library, which never prints, and `crates/mcnet` is
+the command line. The JSON schemas in `crates/mcnet-core/schema` are generated
+from the model: run the tests with `MCNET_UPDATE_SCHEMAS=1` after changing it.

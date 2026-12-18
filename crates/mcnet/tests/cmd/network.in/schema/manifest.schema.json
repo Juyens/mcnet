@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mcnet manifest",
+  "description": "The rules and secrets of the server itself or of one plugin.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/Text"
+    },
+    "manifestVersion": {
+      "const": 1
+    },
+    "rules": {
+      "description": "The first rule that matches a file decides where it goes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Rule"
+      }
+    },
+    "secrets": {
+      "description": "Values kept out of Git as ${VARIABLE} placeholders.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Secret"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "rules"
+  ],
+  "$defs": {
+    "Destination": {
+      "description": "Where the files of a rule go.",
+      "oneOf": [
+        {
+          "description": "Part of the server's description, versioned in Git.",
+          "type": "string",
+          "const": "git"
+        },
+        {
+          "description": "Belongs to the running server: worlds, logs, plugin data.",
+          "type": "string",
+          "const": "ignore"
+        }
+      ]
+    },
+    "EnvVar": {
+      "description": "Uppercase variable name. MCNET_ is reserved for mcnet's own settings.",
+      "type": "string",
+      "not": {
+        "pattern": "^MCNET_"
+      },
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "Pattern": {
+      "description": "Path relative to files/, with / separators. * and ? match inside one name; a whole ** part matches any number of folders.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      },
+      "pattern": "^[^/\\\\:\\[\\]\\u0000-\\u001f]+(/[^/\\\\:\\[\\]\\u0000-\\u001f]+)*$"
+    },
+    "Rule": {
+      "description": "Sends the files that match `path` to a destination.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "$ref": "#/$defs/Text"
+        },
+        "path": {
+          "$ref": "#/$defs/Pattern"
+        },
+        "to": {
+          "$ref": "#/$defs/Destination"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "to"
+      ]
+    },
+    "Secret": {
+      "description": "A value in a file that is kept out of Git: the file holds `${VARIABLE}` and the real value comes from the environment.",
+      "type": "object",
+      "properties": {
+        "env": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "file": {
+          "$ref": "#/$defs/SecretFile"
+        },
+        "key": {
+          "$ref": "#/$defs/SecretKey"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key",
+        "env"
+      ]
+    },
+    "SecretFile": {
+      "description": "YAML, JSON or .properties file relative to files/, with / separators.",
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+        },
+        {
+          "pattern": "\\.([yY][aA]?[mM][lL]|[jJ][sS][oO][nN]|[pP][rR][oO][pP][eE][rR][tT][iI][eE][sS])$"
+        }
+      ],
+      "not": {
+        "pattern": "(^|/)(\\.\\.?|\\.[eE][nN][vV]|\\.[gG][iI][tT])(/|$)"
+      }
+    },
+    "SecretKey": {
+      "description": "Key of the secret inside its file.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

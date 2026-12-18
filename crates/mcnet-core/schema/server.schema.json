@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mcnet server",
+  "description": "A server of the network: the files it needs to start and its plugins, each pinned by hash.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/Text"
+    },
+    "minecraft": {
+      "description": "Minecraft version the server runs. Leave it out for a proxy, which serves several.",
+      "$ref": "#/$defs/Text"
+    },
+    "name": {
+      "$ref": "#/$defs/ServerName"
+    },
+    "plugins": {
+      "description": "Pinned plugin jars. The folder in path is the jar's kind.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Plugin"
+      }
+    },
+    "runtime": {
+      "description": "Pinned files the server needs to start that are not plugins. Can be empty.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Pin"
+      }
+    },
+    "serverVersion": {
+      "const": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "serverVersion",
+    "name",
+    "runtime",
+    "plugins"
+  ],
+  "$defs": {
+    "JarPath": {
+      "description": "Path of the plugin jar relative to files/. The folder is the jar's kind.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      },
+      "pattern": "^plugins/[^/\\\\:\\u0000-\\u001f]+\\.[jJ][aA][rR]$"
+    },
+    "Pin": {
+      "description": "A pinned file the server needs to start that is not a plugin, such as the server jar.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelPath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "url": {
+          "description": "Public direct download of the file. Without it, the file is only in the bucket, or only on this machine if there is no bucket.",
+          "$ref": "#/$defs/Url"
+        },
+        "version": {
+          "description": "Free text, for people. mcnet does not interpret it.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ]
+    },
+    "Plugin": {
+      "description": "A pinned plugin jar.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Also the file name of the plugin's manifest.",
+          "$ref": "#/$defs/PluginName"
+        },
+        "path": {
+          "$ref": "#/$defs/JarPath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "url": {
+          "description": "Public origin of the jar. Without it, the jar is only in the bucket, or only on this machine if there is no bucket.",
+          "$ref": "#/$defs/Url"
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "version",
+        "sha256"
+      ]
+    },
+    "PluginName": {
+      "description": "Plugin name: letters, digits, _, - and dots, not starting or ending with a dot.",
+      "type": "string",
+      "not": {
+        "pattern": "^([cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][0-9]|[lL][pP][tT][0-9])(\\.|$)"
+      },
+      "pattern": "^[A-Za-z0-9_-]([A-Za-z0-9_.-]*[A-Za-z0-9_-])?$"
+    },
+    "RelPath": {
+      "description": "Path relative to files/, with / separators.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      },
+      "pattern": "^[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+    },
+    "ServerName": {
+      "description": "Server name: up to 32 lowercase letters, digits, - and _, starting with a letter or digit.",
+      "type": "string",
+      "not": {
+        "pattern": "^(con|prn|aux|nul|com[0-9]|lpt[0-9])$"
+      },
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Url": {
+      "description": "Public origin of the jar.",
+      "type": "string",
+      "pattern": "^https?://[^\\s]+$"
+    }
+  }
+}

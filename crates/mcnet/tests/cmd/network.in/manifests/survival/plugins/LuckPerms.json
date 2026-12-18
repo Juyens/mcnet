@@ -1,0 +1,7 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/LuckPerms/config.yml", "to": "git", "note": "configuration" }
+  ]
+}

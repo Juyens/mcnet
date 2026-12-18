@@ -1,0 +1,9 @@
+{
+  "$schema": "../../../schema/manifest.schema.json",
+  "manifestVersion": 1,
+  "rules": [
+    { "path": "plugins/AdvancedServerList/config.yml", "to": "git", "note": "configuration" },
+    { "path": "plugins/AdvancedServerList/profiles/**", "to": "git", "note": "configuration" },
+    { "path": "plugins/AdvancedServerList/version.properties", "to": "git", "note": "configuration" }
+  ]
+}
