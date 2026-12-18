@@ -15,7 +15,7 @@ cargo install --path crates/mcnet --locked
 ```
 
 Or download `mcnet-x86_64-linux` or `mcnet-x86_64-windows.exe` from the
-[releases](https://github.com/Juyens/mcnet-rust/releases), rename it to
+[releases](https://github.com/Juyens/mcnet/releases), rename it to
 `mcnet` (`mcnet.exe` on Windows) and put it in your `PATH`. On Linux, make it
 executable with `chmod +x mcnet`.
 
@@ -53,11 +53,15 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 
 ## Documentation
 
-Guides and the full reference are in
-[Juyens/mcnet-rust-docs](https://github.com/Juyens/mcnet-rust-docs).
+Guides and the full reference are at https://juyens.github.io/mcnet-docs/
+(source in [Juyens/mcnet-docs](https://github.com/Juyens/mcnet-docs)).
 
 ## Development
 
 `crates/mcnet-core` is the library, which never prints, and `crates/mcnet` is
 the command line. The JSON schemas in `crates/mcnet-core/schema` are generated
 from the model: run the tests with `MCNET_UPDATE_SCHEMAS=1` after changing it.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
