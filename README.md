@@ -61,3 +61,7 @@ Guides and the full reference are in
 `crates/mcnet-core` is the library, which never prints, and `crates/mcnet` is
 the command line. The JSON schemas in `crates/mcnet-core/schema` are generated
 from the model: run the tests with `MCNET_UPDATE_SCHEMAS=1` after changing it.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
