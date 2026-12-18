@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 license = "MIT"
-repository = "https://github.com/Juyens/mcnet-rust"
+repository = "https://github.com/Juyens/mcnet"
 
 [workspace.dependencies]
 mcnet-core = { path = "crates/mcnet-core" }

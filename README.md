@@ -15,7 +15,7 @@ cargo install --path crates/mcnet --locked
 ```
 
 Or download `mcnet-x86_64-linux` or `mcnet-x86_64-windows.exe` from the
-[releases](https://github.com/Juyens/mcnet-rust/releases), rename it to
+[releases](https://github.com/Juyens/mcnet/releases), rename it to
 `mcnet` (`mcnet.exe` on Windows) and put it in your `PATH`. On Linux, make it
 executable with `chmod +x mcnet`.
 
