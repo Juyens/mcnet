@@ -44,14 +44,8 @@ pub fn add(
     let server = network.load_server(&request.server)?;
     crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin add").dry_run(request.dry_run);
-    let jar = fetch(
-        &server,
-        &request.source,
-        &request.options,
-        resolvers,
-        &mut report,
-    )?;
-    let plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
+    let jar = fetch(&server, &request.source, &request.options, resolvers)?;
+    let mut plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
     if let Some(existing) = server.plugin(plugin.name.as_str()) {
         return Err(Error::invalid(
             format!(
@@ -67,6 +61,9 @@ pub fn add(
         ));
     }
     check_target(network, &server, &plugin, &jar.bytes, None)?;
+    if matches!(request.source, JarSource::File(_)) {
+        plugin.url = identify(&server, &jar.bytes, resolvers, &mut report);
+    }
 
     let name = server.name().clone();
     let mut rules = network.load_rules(&server)?;
@@ -150,14 +147,8 @@ pub fn update(
     let server = network.load_server(&request.server)?;
     crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin update").dry_run(request.dry_run);
-    let jar = fetch(
-        &server,
-        &request.source,
-        &request.options,
-        resolvers,
-        &mut report,
-    )?;
-    let plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
+    let jar = fetch(&server, &request.source, &request.options, resolvers)?;
+    let mut plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
     let name = server.name().clone();
     let Some(index) = server.plugins().iter().position(|other| {
         other
@@ -185,7 +176,17 @@ pub fn update(
             ),
         ));
     }
-    if old.sha256 == plugin.sha256 && old.path == plugin.path {
+    let same_jar = old.sha256 == plugin.sha256;
+    let in_place = same_jar && old.path == plugin.path;
+    // A local jar is looked up unless the pin already has the url of it.
+    if matches!(request.source, JarSource::File(_)) && !(same_jar && old.url.is_some()) {
+        plugin.url = identify(&server, &jar.bytes, resolvers, &mut report);
+    }
+    // The same bytes keep their url.
+    if same_jar && plugin.url.is_none() {
+        plugin.url.clone_from(&old.url);
+    }
+    if in_place && plugin.url == old.url {
         report.push(
             Item::info(
                 Code::Pin,
@@ -224,14 +225,15 @@ pub fn update(
         .with_plugins(plugins)
         .map_err(|e| invalid_server(&e))?;
     let file = layout::server_file(&name);
-    plan.note(
-        Code::Pin,
-        file.clone(),
+    let note = if in_place {
+        format!("the url of {} {} in {file}", plugin.name, plugin.version)
+    } else {
         format!(
             "{} {} in {file} (was {})",
             plugin.name, plugin.version, old.version
-        ),
-    );
+        )
+    };
+    plan.note(Code::Pin, file.clone(), note);
     plan.write(file, updated.to_json())?;
     plan.apply(&mut report)?;
     set_data(&mut report, &name, &plugin, Some(&old));
@@ -355,12 +357,35 @@ struct Fetched {
     url: Option<crate::model::Url>,
 }
 
+/// The public url of a local jar, from the first resolver that knows its
+/// bytes. A resolver that cannot answer leaves a warning.
+fn identify(
+    server: &Server,
+    bytes: &[u8],
+    resolvers: &Resolvers,
+    report: &mut Report,
+) -> Option<crate::model::Url> {
+    for resolver in resolvers.iter() {
+        match resolver.identify(bytes) {
+            Ok(Some(url)) => return Some(url),
+            Ok(None) => {}
+            Err(error) => report.push(
+                Item::warning(
+                    Code::JarNoUrl,
+                    format!("{}: cannot look up the url: {error}", resolver.scheme()),
+                )
+                .server(server.name().clone()),
+            ),
+        }
+    }
+    None
+}
+
 fn fetch(
     server: &Server,
     source: &JarSource,
     options: &Options,
     resolvers: &Resolvers,
-    report: &mut Report,
 ) -> Result<Fetched, Error> {
     match source {
         JarSource::File(path) => {
@@ -380,28 +405,10 @@ fn fetch(
             let file_name = path
                 .file_name()
                 .map_or_default(|name| name.to_string_lossy().into_owned());
-            // A resolver that knows these bytes gives the pin its url.
-            let mut url = None;
-            for resolver in resolvers.iter() {
-                match resolver.identify(&bytes) {
-                    Ok(Some(found)) => {
-                        url = Some(found);
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(error) => report.push(
-                        Item::warning(
-                            Code::JarNoUrl,
-                            format!("{}: cannot look up the url: {error}", resolver.scheme()),
-                        )
-                        .server(server.name().clone()),
-                    ),
-                }
-            }
             Ok(Fetched {
                 file_name,
                 bytes,
-                url,
+                url: None,
             })
         }
         JarSource::Resolve { scheme, spec } => {
@@ -414,8 +421,8 @@ fn fetch(
                     "pass the path of a jar file".to_owned()
                 } else {
                     format!(
-                        "pass the path of a jar file, or one of {}",
-                        known.join(", ")
+                        "pass the path of a jar file or a {} source",
+                        known.join(" or ")
                     )
                 };
                 return Err(Error::invalid(format!("unknown source {scheme}:"), help));

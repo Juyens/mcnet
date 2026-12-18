@@ -24,3 +24,6 @@ pub mod secrets;
 pub mod source;
 
 pub use error::Error;
+
+/// How mcnet names itself to web services.
+pub(crate) const USER_AGENT: &str = concat!("mcnet/", env!("CARGO_PKG_VERSION"));

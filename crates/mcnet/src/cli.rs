@@ -191,7 +191,7 @@ pub enum PluginCommand {
 /// The jar of `plugin add` and `plugin update`.
 #[derive(Debug, Args)]
 pub struct PluginJar {
-    /// A plugin jar file
+    /// A plugin jar file, or modrinth:<project>[@<version>]
     #[arg(value_name = "JAR")]
     pub source: String,
     /// The server
@@ -204,6 +204,9 @@ pub struct PluginJar {
     /// The plugin version, for a jar whose descriptor has none
     #[arg(long, value_name = "VERSION")]
     pub version: Option<Text>,
+    /// The loader of a modrinth: source, such as paper or velocity
+    #[arg(long, value_name = "LOADER")]
+    pub loader: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
