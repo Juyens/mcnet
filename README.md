@@ -54,7 +54,7 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 ## Documentation
 
 Guides and the full reference are in
-[Juyens/mcnet-rust-docs](https://github.com/Juyens/mcnet-rust-docs).
+[Juyens/mcnet-docs](https://github.com/Juyens/mcnet-docs).
 
 ## Development
 
