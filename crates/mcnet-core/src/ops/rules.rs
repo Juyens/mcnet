@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::Error;
 use crate::gitignore;
 use crate::model::{Destination, RelPath, Rule, ServerName};
-use crate::network::{Network, Owner, Rules, is_jar, layout};
+use crate::network::{Network, Owner, Rules, is_internal, is_jar, layout};
 use crate::plan::Plan;
 use crate::report::{Code, Item, Report};
 
@@ -72,7 +72,7 @@ pub enum Reason {
     Jar,
     /// A `.env` file, never in Git.
     Env,
-    /// Git's own folder or a temporary file of mcnet.
+    /// Git's own folder or a file mcnet writes for itself.
     Internal,
 }
 
@@ -120,7 +120,7 @@ pub fn explain(
         Some((Destination::Ignore, Reason::Env))
     } else if lower
         .split('/')
-        .any(|part| part == ".git" || part.starts_with(".mcnet-tmp-"))
+        .any(|part| part == ".git" || is_internal(part))
     {
         Some((Destination::Ignore, Reason::Internal))
     } else {

@@ -20,6 +20,7 @@ use crate::lock;
 use crate::model::{Secret, ServerName};
 use crate::network::{Network, Rules, layout};
 use crate::ops::rules::stale_gitignore;
+use crate::ops::stored::{State, StoredFiles};
 use crate::plan::write_file;
 use crate::report::{Code, Item, Report};
 use crate::secrets::{placeholder, set};
@@ -88,11 +89,18 @@ pub fn run(
         ));
     }
     if !check_pins(network, &server, request.allow_missing, &mut report)? {
+        // Say everything mcnet fetch has to bring at once.
+        if let Ok(rules) = network.load_rules(&server) {
+            check_files(network, &server, &rules, request.allow_missing, &mut report)?;
+        }
         return Ok(finish(report, request, None));
     }
     let rules = network.load_rules(&server)?;
     if let Some(item) = stale_gitignore(network, name, &rules) {
         report.push(item);
+    }
+    if !check_files(network, &server, &rules, request.allow_missing, &mut report)? {
+        return Ok(finish(report, request, None));
     }
 
     let file_values = Values::load(network.env_file())?;
@@ -293,6 +301,40 @@ fn check_pins(
         report.push(item.server(server.name().clone()).path(rel.clone()));
     }
     Ok(allow_missing || problems.is_empty())
+}
+
+/// Whether the bucket files are here and up to date. One changed on this
+/// machine is fine: running the server is how it is tried.
+fn check_files(
+    network: &Network,
+    server: &crate::model::Server,
+    rules: &Rules,
+    allow_missing: bool,
+    report: &mut Report,
+) -> Result<bool, Error> {
+    let stored = StoredFiles::read(network, server, rules)?;
+    let mut ok = true;
+    for file in stored.files() {
+        let (code, message) = match file.state {
+            State::Missing => (Code::FileMissing, "the bucket file is not there"),
+            State::Outdated => (
+                Code::FileOutdated,
+                "the bucket file is older than the network's",
+            ),
+            _ => continue,
+        };
+        let item = if allow_missing {
+            Item::warning(code, message)
+        } else {
+            ok = false;
+            Item::error(code, message).help("run mcnet fetch, or pass --allow-missing")
+        };
+        report.push(
+            item.server(server.name().clone())
+                .path(stored.rel(file.path)),
+        );
+    }
+    Ok(ok)
 }
 
 /// The `.env` as the user knows it: relative to the root when inside it.

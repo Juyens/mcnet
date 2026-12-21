@@ -136,6 +136,12 @@ fn copy_from(
             ));
         }
     }
+    // The hashes are enough: mcnet fetch copies the files on this machine.
+    let bucket = layout::bucket_file(from);
+    network.check_path(&bucket)?;
+    if network.path(&bucket).is_file() {
+        plan.copy(&network.path(&bucket), layout::bucket_file(name))?;
+    }
     let mut sources = Vec::new();
     for source in rules.sources() {
         let owner = source.owner.clone();
@@ -195,11 +201,7 @@ pub fn import(network: &Network, request: &ImportRequest) -> Result<Report, Erro
         .files
         .iter()
         .filter(|file| {
-            file.rel != ".gitignore"
-                && !file
-                    .rel
-                    .split('/')
-                    .any(|part| part.starts_with(".mcnet-tmp-"))
+            file.rel != ".gitignore" && !file.rel.split('/').any(crate::network::is_internal)
         })
         .collect();
 

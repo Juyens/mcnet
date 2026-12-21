@@ -7,6 +7,7 @@ pub mod plugin;
 pub mod rules;
 pub mod run;
 pub mod server;
+mod stored;
 pub mod upgrade;
 pub mod validate;
 

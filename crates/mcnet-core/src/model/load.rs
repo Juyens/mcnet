@@ -10,14 +10,18 @@ pub enum Format {
     Server,
     /// `manifests/<server>/server.rules.json` or a plugin manifest.
     Manifest,
+    /// `servers/<server>/bucket.json`, which mcnet writes itself.
+    BucketFiles,
 }
 
 impl Format {
     /// The schema file name, as written in a network's `schema/` folder.
-    pub fn schema_file(self) -> &'static str {
+    /// `None` for a file people do not write.
+    pub fn schema_file(self) -> Option<&'static str> {
         match self {
-            Format::Server => crate::schema::SERVER_FILE,
-            Format::Manifest => crate::schema::MANIFEST_FILE,
+            Format::Server => Some(crate::schema::SERVER_FILE),
+            Format::Manifest => Some(crate::schema::MANIFEST_FILE),
+            Format::BucketFiles => None,
         }
     }
 }
@@ -27,6 +31,7 @@ impl fmt::Display for Format {
         f.write_str(match self {
             Format::Server => "server",
             Format::Manifest => "manifest",
+            Format::BucketFiles => "bucket files",
         })
     }
 }
@@ -80,10 +85,12 @@ impl LoadError {
     pub fn help(&self) -> String {
         match self {
             LoadError::Read { .. } => "check that the file exists and can be read".to_owned(),
-            LoadError::Invalid { format, .. } => format!(
-                "fix the file so it follows the {format} format in schema/{}",
-                format.schema_file()
-            ),
+            LoadError::Invalid { format, .. } => match format.schema_file() {
+                Some(schema) => {
+                    format!("fix the file so it follows the {format} format in schema/{schema}")
+                }
+                None => "restore it from Git; only mcnet writes this file".to_owned(),
+            },
         }
     }
 }

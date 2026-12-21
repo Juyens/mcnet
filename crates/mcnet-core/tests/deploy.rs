@@ -12,7 +12,7 @@ use mcnet_core::jar::sha256;
 use mcnet_core::ops::deploy::{Checkout, DeployRequest, deploy};
 use mcnet_core::ops::rules;
 use mcnet_core::report::{Code, Level, Report};
-use mcnet_core::source::{MemoryStore, Source};
+use mcnet_core::source::{Kind, MemoryStore, Source};
 
 use common::{Fixture, changes, hold_lock, items, plugin_jar, write};
 
@@ -233,7 +233,7 @@ fn a_jar_no_source_has_writes_nothing() {
     assert!(!fixture.outside("production").exists());
 
     let store = MemoryStore::new();
-    store.insert_at(sha256(PAPER), PAPER, SystemTime::now());
+    store.insert_at(Kind::Jar, sha256(PAPER), PAPER, SystemTime::now());
     let sources: [&dyn Source; 1] = [&store];
     let report = deploy(
         &checkout(&fixture),
@@ -454,7 +454,7 @@ fn a_git_url_is_cloned_and_removed() {
     assert!(!clone.join("servers/survival/files/paper.jar").exists());
     let store = MemoryStore::new();
     for jar in [PAPER.to_vec(), luckperms()] {
-        store.insert_at(sha256(&jar), &jar, SystemTime::now());
+        store.insert_at(Kind::Jar, sha256(&jar), &jar, SystemTime::now());
     }
     let sources: [&dyn Source; 1] = [&store];
     let report = deploy(&checkout, &sources, &request(&fixture, &["survival"])).unwrap();

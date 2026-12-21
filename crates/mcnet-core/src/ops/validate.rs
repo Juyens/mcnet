@@ -18,32 +18,45 @@ use crate::network::{
     MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, describe, folders, is_jar,
     is_reserved, layout, walk,
 };
+use crate::ops::stored::{State, StoredFiles};
 use crate::report::{Code, Item, Report};
 use crate::secrets::{lookup, placeholder, scan};
-use crate::source::{SourceError, Store};
+use crate::source::{Kind, SourceError, Store};
 
 #[derive(Debug, Clone)]
 pub struct ValidateRequest {
     /// One server, or every server when `None`.
     pub server: Option<ServerName>,
-    /// Require every pinned jar to be in the bucket.
+    /// Require every pinned jar and bucket file to be in the bucket.
     pub bucket: bool,
 }
 
-/// The jars of the bucket, listed once and only when a check needs them.
+type Listed = OnceCell<Result<BTreeSet<Sha256>, SourceError>>;
+
+/// What the bucket holds, listed once and only when a check needs it.
 struct Listing<'a> {
     store: Option<&'a dyn Store>,
-    jars: OnceCell<Result<BTreeSet<Sha256>, SourceError>>,
+    jars: Listed,
+    files: Listed,
 }
 
 impl Listing<'_> {
     /// `None` without a bucket or when it cannot be listed.
     fn jars(&self) -> Option<&BTreeSet<Sha256>> {
+        self.list(&self.jars, Kind::Jar)
+    }
+
+    /// Like [`Self::jars`], for the files of `bucket` rules.
+    fn files(&self) -> Option<&BTreeSet<Sha256>> {
+        self.list(&self.files, Kind::File)
+    }
+
+    fn list<'b>(&self, listed: &'b Listed, kind: Kind) -> Option<&'b BTreeSet<Sha256>> {
         let store = self.store?;
-        self.jars
+        listed
             .get_or_init(|| {
                 Ok(store
-                    .list()?
+                    .list(kind)?
                     .into_iter()
                     .map(|object| object.sha256)
                     .collect())
@@ -55,16 +68,17 @@ impl Listing<'_> {
     /// What to say when listing failed: an error with `--bucket`, a
     /// warning otherwise.
     fn report(&self, required: bool, report: &mut Report) {
-        let Some(Err(error)) = self.jars.get() else {
+        let failed = |listed: &Listed| listed.get()?.as_ref().err().cloned();
+        let Some(error) = failed(&self.jars).or_else(|| failed(&self.files)) else {
             return;
         };
         let item = if required {
-            Item::error(Code::SourceFailed, error.message.clone())
+            Item::error(Code::SourceFailed, error.message)
         } else {
-            Item::warning(Code::SourceFailed, error.message.clone())
+            Item::warning(Code::SourceFailed, error.message)
         };
-        report.push(match &error.help {
-            Some(help) => item.help(help.clone()),
+        report.push(match error.help {
+            Some(help) => item.help(help),
             None => item,
         });
     }
@@ -93,6 +107,7 @@ pub fn validate(
     let listing = Listing {
         store: bucket,
         jars: OnceCell::new(),
+        files: OnceCell::new(),
     };
     let mut report = Report::new("validate");
     let mut data = Validation::default();
@@ -187,6 +202,7 @@ impl ServerChecks<'_> {
         self.gitignore(&rules, report);
         self.declared_secrets(&rules, report)?;
         self.plaintext_secrets(&rules, report)?;
+        self.bucket_files(&server, &rules, report)?;
         Ok(Some(self.files(&server, &rules, report)?))
     }
 
@@ -558,6 +574,89 @@ impl ServerChecks<'_> {
                     .path(format!("{files_dir}/{} (key {key})", file.rel))
                     .help("declare it in secrets and use ${VARIABLE} instead of the value"),
                 );
+            }
+        }
+        Ok(())
+    }
+
+    /// Compares the files of the `bucket` rules with `bucket.json`.
+    fn bucket_files(
+        &self,
+        server: &Server,
+        rules: &Rules,
+        report: &mut Report,
+    ) -> Result<(), Error> {
+        let record = layout::bucket_file(self.name);
+        if let Err(error) = self.network.load_bucket_files(self.name) {
+            self.invalid_file(report, &record, &error);
+            return Ok(());
+        }
+        let stored = StoredFiles::read(self.network, server, rules)?;
+        let mut pending: Vec<String> = stored.stale().map(|path| stored.rel(path)).collect();
+        let (mut outdated, mut conflicts) = (Vec::new(), Vec::new());
+        for file in stored.files() {
+            let rel = stored.rel(file.path);
+            if self.require_bucket
+                && let (Some(hash), Some(listed)) = (file.recorded, self.bucket.files())
+                && !listed.contains(hash)
+            {
+                report.push(
+                    self.item(Item::error(Code::FileNotInBucket, "not in the bucket"))
+                        .path(rel.clone())
+                        .help("run mcnet upload on a machine that has it"),
+                );
+            }
+            match file.state {
+                State::Same => {}
+                State::New | State::Changed | State::Deleted => pending.push(rel),
+                State::Outdated | State::Removed => outdated.push(rel),
+                State::Conflict => conflicts.push(rel),
+                State::Missing => report.push(
+                    self.item(Item::info(
+                        Code::FileMissing,
+                        "the bucket file is not on this machine",
+                    ))
+                    .path(rel)
+                    .help("run mcnet fetch"),
+                ),
+            }
+        }
+        for (code, files, message, help) in [
+            (
+                Code::NotUploaded,
+                pending,
+                "changed and not uploaded",
+                "run mcnet upload to share the changes, then commit bucket.json",
+            ),
+            (
+                Code::FileOutdated,
+                outdated,
+                "older than in the network",
+                "run mcnet fetch",
+            ),
+            (
+                Code::FileConflict,
+                conflicts,
+                "different here and in the network",
+                "run mcnet fetch to see how to choose",
+            ),
+        ] {
+            if files.is_empty() {
+                continue;
+            }
+            let count = plural(files.len(), "bucket file");
+            report.push(
+                self.item(Item::warning(code, format!("{count} {message}")))
+                    .path(match files.as_slice() {
+                        [only] => only.clone(),
+                        _ => record.clone(),
+                    })
+                    .help(help),
+            );
+            if files.len() > 1 {
+                for file in files {
+                    report.push(self.item(Item::info(code, message)).path(file));
+                }
             }
         }
         Ok(())

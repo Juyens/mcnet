@@ -9,7 +9,7 @@ use mcnet_core::env::Values;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::Pin;
 use mcnet_core::ops::bucket::{CheckRequest, check};
-use mcnet_core::source::{BucketConfig, BucketStore, Source, Store, UrlSource, jar_key};
+use mcnet_core::source::{BucketConfig, BucketStore, Kind, Source, Store, UrlSource};
 
 use stub::{ACCESS_KEY, SECRET_KEY, Stub};
 
@@ -36,7 +36,7 @@ fn a_bucket_stores_lists_and_deletes_jars() {
     let store = store(&stub.variables());
     let jars: [&[u8]; 3] = [b"one", b"two two", b"three"];
     for bytes in jars {
-        store.put(&sha256(bytes), bytes).unwrap();
+        store.put(Kind::Jar, &sha256(bytes), bytes).unwrap();
     }
     // Keys mcnet does not write are not jars.
     stub.state
@@ -44,10 +44,10 @@ fn a_bucket_stores_lists_and_deletes_jars() {
         .unwrap()
         .objects
         .insert("jars/readme.txt".to_owned(), b"x".to_vec());
-    let key = jar_key(&sha256(b"one"));
+    let key = Kind::Jar.key(&sha256(b"one"));
     assert!(stub.state.lock().unwrap().objects.contains_key(&key));
 
-    let mut listed = store.list().unwrap();
+    let mut listed = store.list(Kind::Jar).unwrap();
     listed.sort_by_key(|object| object.size);
     assert_eq!(listed.len(), 3);
     assert_eq!(listed[2].size, 7);
@@ -61,8 +61,32 @@ fn a_bucket_stores_lists_and_deletes_jars() {
         Some(&b"two two"[..])
     );
     assert_eq!(store.fetch(&pin(b"absent", None)).unwrap(), None);
-    store.delete(&sha256(b"one")).unwrap();
+    store.delete(Kind::Jar, &sha256(b"one")).unwrap();
     assert!(!stub.state.lock().unwrap().objects.contains_key(&key));
+}
+
+#[test]
+fn a_bucket_keeps_files_apart_from_jars() {
+    let stub = Stub::start();
+    let store = store(&stub.variables());
+    let hash = sha256(b"model");
+    store.put(Kind::File, &hash, b"model").unwrap();
+    assert!(
+        stub.state
+            .lock()
+            .unwrap()
+            .objects
+            .contains_key(&format!("files/{hash}"))
+    );
+    assert_eq!(store.fetch(&pin(b"model", None)).unwrap(), None);
+    assert_eq!(
+        store.fetch_file(&hash).unwrap().as_deref(),
+        Some(&b"model"[..])
+    );
+    assert_eq!(store.list(Kind::Jar).unwrap().len(), 0);
+    assert_eq!(store.list(Kind::File).unwrap()[0].sha256, hash);
+    store.delete(Kind::File, &hash).unwrap();
+    assert_eq!(store.list(Kind::File).unwrap().len(), 0);
 }
 
 #[test]
@@ -86,7 +110,7 @@ fn refused_keys_are_explained_without_them() {
     let stub = Stub::start();
     let mut variables = stub.variables();
     variables[2].1 = "wrong-access".to_owned();
-    let error = store(&variables).list().unwrap_err();
+    let error = store(&variables).list(Kind::Jar).unwrap_err();
     assert_eq!(
         error.to_string(),
         "cannot list the bucket: the bucket answered 403 InvalidAccessKeyId"
@@ -113,7 +137,7 @@ fn an_unreachable_endpoint_is_explained() {
     let mut variables = stub.variables();
     // Nothing listens on port 1.
     variables[0].1 = "http://127.0.0.1:1".to_owned();
-    let error = store(&variables).list().unwrap_err();
+    let error = store(&variables).list(Kind::Jar).unwrap_err();
     assert!(error.help.unwrap().contains("MCNET_BUCKET_ENDPOINT"));
 }
 
