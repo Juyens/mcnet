@@ -308,7 +308,7 @@ Usage: mcnet[EXE] run --server <NAME> -- <COMMAND>...
 
 For more information, try '--help'.
 
-$ mcnet check
+$ mcnet bucket check
 ? failed
 error: no bucket is configured
    = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
@@ -320,7 +320,7 @@ error: no bucket is configured
    = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
 
 
-$ mcnet prune
+$ mcnet bucket prune
 ? failed
 error: no bucket is configured
    = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env

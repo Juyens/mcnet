@@ -1,4 +1,5 @@
-//! `mcnet check`, `upload`, `fetch` and `prune`: jars in the bucket.
+//! `mcnet upload` and `fetch`, and `bucket check` and `prune`: jars in the
+//! bucket.
 //!
 //! The bucket keeps every jar as `jars/<sha256>.jar` and every file of a
 //! `bucket` rule as `files/<sha256>`, so nothing overwrites a different one. Operations work on a [`Store`] and never
@@ -26,16 +27,16 @@ use crate::source::{
 
 /// A pinned file of one server.
 #[derive(Debug, Clone)]
-struct ServerPin {
-    server: ServerName,
+pub(super) struct ServerPin {
+    pub server: ServerName,
     /// Relative to the root.
     rel: String,
-    pin: Pin,
+    pub pin: Pin,
 }
 
 /// The pins of every server in the network. Fails when any server cannot
 /// be read, so that an unreadable server never loses its jars.
-fn all_pins(network: &Network) -> Result<Vec<ServerPin>, Error> {
+pub(super) fn all_pins(network: &Network) -> Result<Vec<ServerPin>, Error> {
     let mut pins = Vec::new();
     for folder in network.server_folders()? {
         let name: ServerName = folder.parse().map_err(|error| {
@@ -179,7 +180,7 @@ struct CheckData<'a> {
 
 /// Checks that the bucket can be listed and, with `write`, written.
 pub fn check(store: &dyn Store, bucket: &str, request: &CheckRequest) -> Result<Report, Error> {
-    let mut report = Report::new("check").dry_run(request.dry_run);
+    let mut report = Report::new("bucket check").dry_run(request.dry_run);
     let jars = store.list(Kind::Jar)?.len();
     let mut write = None;
     if request.write && !request.dry_run {
@@ -799,8 +800,8 @@ pub fn prune(
         .collect();
     if used.is_empty() {
         return Err(Error::invalid(
-            "no server of the network pins any jar, so prune would empty the bucket",
-            "run prune from the network that uses the bucket",
+            "no server of the network pins any jar, so bucket prune would empty the bucket",
+            "run it from the network that uses the bucket",
         ));
     }
     let mut used_files = BTreeSet::new();
@@ -852,7 +853,7 @@ pub fn prune(
             }
         }
     }
-    let mut report = Report::new("prune").dry_run(request.dry_run);
+    let mut report = Report::new("bucket prune").dry_run(request.dry_run);
     let mut deleted = Vec::new();
     for (kind, object) in &unused {
         if !request.dry_run

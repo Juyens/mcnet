@@ -87,6 +87,16 @@ pub fn emit(output: &Output, options: Options) -> io::Result<()> {
     stdout.flush()
 }
 
+/// Says that a newer version can be installed.
+pub fn newer(latest: &str, options: Options) -> io::Result<()> {
+    let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
+    writeln!(
+        stderr,
+        "\n{STATUS}A new version is available{STATUS:#}: {latest} (you have {}). Run mcnet upgrade",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// A report for a command that stopped with an error before it could
 /// report anything else.
 pub fn failure(command: &str, error: &anyhow::Error) -> Report {
