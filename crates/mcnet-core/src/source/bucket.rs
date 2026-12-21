@@ -22,6 +22,9 @@ const ACCESS_KEY: &str = "MCNET_BUCKET_ACCESS_KEY_ID";
 const SECRET_KEY: &str = "MCNET_BUCKET_SECRET_ACCESS_KEY";
 /// R2 takes `auto`; other services want the region of the bucket.
 const REGION: &str = "MCNET_BUCKET_REGION";
+/// Enough for a big jar that shares a slow connection with others. A server
+/// that stops answering is noticed much earlier.
+const TIMEOUT: Duration = Duration::from_mins(40);
 const REQUIRED: [&str; 4] = [ENDPOINT, NAME, ACCESS_KEY, SECRET_KEY];
 
 /// The settings of the bucket, from the `MCNET_BUCKET_*` variables.
@@ -136,7 +139,7 @@ impl BucketStore {
         let mut bucket = Bucket::new(&config.bucket, region, credentials)
             .map_err(|error| SourceError::new(format!("cannot set up the bucket: {error}")))?
             .with_path_style();
-        bucket.set_request_timeout(Some(Duration::from_secs(600)));
+        bucket.set_request_timeout(Some(TIMEOUT));
         Ok(Self { bucket, config })
     }
 
