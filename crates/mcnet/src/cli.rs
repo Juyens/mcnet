@@ -140,6 +140,8 @@ pub enum Command {
         #[arg(long)]
         bucket: bool,
     },
+    /// Replace this mcnet with the latest release
+    Upgrade,
     /// Show the version and build information
     Version,
 }
@@ -294,6 +296,7 @@ impl Command {
             Command::Prune { .. } => "prune",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
+            Command::Upgrade => "upgrade",
             Command::Version => "version",
         }
     }

@@ -8,6 +8,7 @@ mod plugin;
 mod rules;
 mod run;
 mod server;
+mod upgrade;
 mod validate;
 mod version;
 
@@ -59,6 +60,7 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
         | Command::Prune { .. } => bucket::run(command, global),
         Command::Deploy { .. } => deploy::run(command, global),
         Command::Validate { servers, bucket } => validate::run(servers, *bucket, global),
+        Command::Upgrade => upgrade::run(global),
         Command::Version => version::run(),
     }
 }

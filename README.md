@@ -17,7 +17,8 @@ cargo install --path crates/mcnet --locked
 Or download `mcnet-x86_64-linux` or `mcnet-x86_64-windows.exe` from the
 [releases](https://github.com/Juyens/mcnet/releases), rename it to
 `mcnet` (`mcnet.exe` on Windows) and put it in your `PATH`. On Linux, make it
-executable with `chmod +x mcnet`.
+executable with `chmod +x mcnet`. From then on, `mcnet upgrade` installs newer
+releases.
 
 ## Example
 
@@ -49,6 +50,7 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
 | `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
 | `validate` | Checks the network without changing it. |
+| `upgrade` | Replaces mcnet itself with the latest release. |
 | `version` | Shows the version and build information. |
 
 ## Documentation

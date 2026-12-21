@@ -481,3 +481,75 @@ fn deploy_builds_a_server_with_production_values() {
     assert_eq!(code, 1);
     assert!(stderr.contains("deploy takes the network as its first argument"));
 }
+
+/// A copy of mcnet that asks `stub` for releases, so that an upgrade never
+/// replaces the binary under test.
+fn upgrade(stub: &stub::Stub, program: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let output = std::process::Command::new(program)
+        .arg("upgrade")
+        .args(args)
+        .env("MCNET_RELEASES_API", format!("{}/v2", stub.url))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// Serves a release whose programs are `bytes`, listed with `digest`.
+fn serve_release(stub: &stub::Stub, tag: &str, bytes: &[u8], digest: &str) {
+    let assets: Vec<_> = ["mcnet-x86_64-linux", "mcnet-x86_64-windows.exe"]
+        .into_iter()
+        .map(|name| {
+            let mut state = stub.state.lock().unwrap();
+            state.files.insert(name.to_owned(), bytes.to_vec());
+            serde_json::json!({
+                "name": name,
+                "digest": digest,
+                "browser_download_url": format!("{}/files/{name}", stub.url),
+            })
+        })
+        .collect();
+    let release = serde_json::json!({ "tag_name": tag, "assets": assets });
+    mr::serve(stub, "/releases/latest", &release);
+}
+
+#[test]
+fn upgrade_replaces_the_program_with_a_newer_release() {
+    let temp = tempfile::tempdir().unwrap();
+    let program = temp.path().join("mcnet.exe");
+    std::fs::copy(trycmd::cargo::cargo_bin!("mcnet"), &program).unwrap();
+    let original = std::fs::read(&program).unwrap();
+    let new = b"the next mcnet";
+    let digest = format!("sha256:{}", mcnet_core::jar::sha256(new));
+    let stub = stub::Stub::start();
+
+    // The same version, or an older one, changes nothing.
+    for tag in [concat!("v", env!("CARGO_PKG_VERSION")), "v0.0.1"] {
+        serve_release(&stub, tag, new, &digest);
+        let (code, stdout, stderr) = upgrade(&stub, &program, &[]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.ends_with("is the latest version\n"), "{stdout}");
+    }
+
+    serve_release(&stub, "v99.0.0", new, &digest);
+    let (code, _, stderr) = upgrade(&stub, &program, &["--dry-run"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("Would update"), "{stderr}");
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+
+    serve_release(&stub, "v99.0.0", new, &format!("sha256:{}", "0".repeat(64)));
+    let (code, _, stderr) = upgrade(&stub, &program, &[]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("does not match the SHA-256"), "{stderr}");
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+
+    serve_release(&stub, "v99.0.0", new, &digest);
+    let (code, _, stderr) = upgrade(&stub, &program, &[]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("to 99.0.0"), "{stderr}");
+    assert_eq!(std::fs::read(&program).unwrap(), new);
+}
