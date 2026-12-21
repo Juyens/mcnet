@@ -30,6 +30,9 @@ pub struct Output {
     pub code: Option<i32>,
     /// How many items of the report are already on the screen.
     pub shown: usize,
+    /// Whether `stdout` sums up the items that have a topic, so that they are
+    /// not shown one by one.
+    pub brief: bool,
 }
 
 impl Output {
@@ -39,6 +42,7 @@ impl Output {
             stdout,
             code: None,
             shown: 0,
+            brief: false,
         }
     }
 
@@ -58,7 +62,7 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
         Command::Upload { .. } | Command::Fetch { .. } => transfer::run(command, global),
         Command::Bucket(command) => bucket::run(command, global),
         Command::Deploy { .. } => deploy::run(command, global),
-        Command::Validate { servers, bucket } => validate::run(servers, *bucket, global),
+        Command::Validate { servers, topics } => validate::run(servers, topics, global),
         Command::Upgrade => upgrade::run(global),
         Command::Version => version::run(),
     }

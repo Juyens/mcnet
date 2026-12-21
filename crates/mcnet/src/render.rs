@@ -77,10 +77,18 @@ pub fn emit(output: &Output, options: Options) -> io::Result<()> {
         serde_json::to_writer_pretty(&mut stdout, &output.report)?;
         return writeln!(stdout);
     }
-    // Diagnostics first, so the result (such as "validation passed") is the
+    // Diagnostics first, so the result (such as the summary of validate) is the
     // last thing on a terminal that shows both streams.
     let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
-    human(&output.report, output.shown, options.verbosity, &mut stderr)?;
+    if output.brief {
+        let report = &output.report;
+        for loose in report.items().iter().filter(|item| item.topic.is_none()) {
+            item(loose, report.is_dry_run(), options.verbosity, &mut stderr)?;
+        }
+        summary(report, 0, options.verbosity, &mut stderr)?;
+    } else {
+        human(&output.report, output.shown, options.verbosity, &mut stderr)?;
+    }
     stderr.flush()?;
     let mut stdout = AutoStream::new(io::stdout().lock(), options.color);
     stdout.write_all(output.stdout.as_bytes())?;
@@ -141,18 +149,22 @@ pub fn items(
     verbosity: Verbosity,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    for item in report.items().iter().skip(from) {
-        if !verbosity.shows(item.level) {
-            continue;
-        }
-        match item.level {
-            Level::Change => change(item, report.is_dry_run(), out)?,
-            Level::Error => problem(item, "error", ERROR, out)?,
-            Level::Warning => problem(item, "warning", WARNING, out)?,
-            Level::Info => problem(item, "info", EMPHASIS, out)?,
-        }
+    for one in report.items().iter().skip(from) {
+        item(one, report.is_dry_run(), verbosity, out)?;
     }
     Ok(())
+}
+
+fn item(item: &Item, dry_run: bool, verbosity: Verbosity, out: &mut dyn Write) -> io::Result<()> {
+    if !verbosity.shows(item.level) {
+        return Ok(());
+    }
+    match item.level {
+        Level::Change => change(item, dry_run, out),
+        Level::Error => problem(item, "error", ERROR, out),
+        Level::Warning => problem(item, "warning", WARNING, out),
+        Level::Info => problem(item, "info", EMPHASIS, out),
+    }
 }
 
 fn change(item: &Item, dry_run: bool, out: &mut dyn Write) -> io::Result<()> {
@@ -238,7 +250,7 @@ fn summary(
     Ok(())
 }
 
-fn plural(count: usize, noun: &str) -> String {
+pub fn plural(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
     } else {

@@ -1,7 +1,8 @@
 //! `mcnet validate`: read-only checks of a network.
 //!
-//! Problems are report items, never errors: validate goes on after each one
-//! so a single run shows everything to fix.
+//! It answers the questions of [`Topic`]. Problems are report items, never
+//! errors: validate goes on after each one so a single run shows everything
+//! to fix.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,74 +14,59 @@ use crate::Error;
 use crate::env::Values;
 use crate::gitignore;
 use crate::jar::{read_descriptor, sha256_file};
-use crate::model::{Destination, Secret, Server, ServerName, Sha256};
+use crate::model::{Destination, Pin, Secret, Server, ServerName, Sha256};
 use crate::network::{
-    MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, describe, folders, is_jar,
-    is_reserved, layout, walk,
+    MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, WalkedFile, describe, folders,
+    is_jar, is_reserved, layout, walk,
 };
 use crate::ops::stored::{State, StoredFiles};
-use crate::report::{Code, Item, Report};
+use crate::report::{Code, Item, Report, Topic};
 use crate::secrets::{lookup, placeholder, scan};
-use crate::source::{Kind, SourceError, Store};
+use crate::source::{Kind, Probe, SourceError, Store, UrlSource, transfer};
 
 #[derive(Debug, Clone)]
 pub struct ValidateRequest {
     /// One server, or every server when `None`.
     pub server: Option<ServerName>,
-    /// Require every pinned jar and bucket file to be in the bucket.
-    pub bucket: bool,
+    /// The questions to answer; every one when empty.
+    pub topics: BTreeSet<Topic>,
 }
 
-type Listed = OnceCell<Result<BTreeSet<Sha256>, SourceError>>;
+/// Where jars can come from. Without one of the two, nothing is asked about
+/// it.
+#[derive(Clone, Copy, Default)]
+pub struct Places<'a> {
+    pub bucket: Option<&'a dyn Store>,
+    pub urls: Option<&'a UrlSource>,
+}
 
-/// What the bucket holds, listed once and only when a check needs it.
+/// The jars of the bucket, listed once and only when a check needs them.
 struct Listing<'a> {
     store: Option<&'a dyn Store>,
-    jars: Listed,
-    files: Listed,
+    jars: OnceCell<Result<BTreeSet<Sha256>, SourceError>>,
 }
 
 impl Listing<'_> {
     /// `None` without a bucket or when it cannot be listed.
     fn jars(&self) -> Option<&BTreeSet<Sha256>> {
-        self.list(&self.jars, Kind::Jar)
-    }
-
-    /// Like [`Self::jars`], for the files of `bucket` rules.
-    fn files(&self) -> Option<&BTreeSet<Sha256>> {
-        self.list(&self.files, Kind::File)
-    }
-
-    fn list<'b>(&self, listed: &'b Listed, kind: Kind) -> Option<&'b BTreeSet<Sha256>> {
         let store = self.store?;
-        listed
+        self.jars
             .get_or_init(|| {
-                Ok(store
-                    .list(kind)?
-                    .into_iter()
-                    .map(|object| object.sha256)
-                    .collect())
+                let objects = store.list(Kind::Jar)?.into_iter();
+                Ok(objects.map(|object| object.sha256).collect())
             })
             .as_ref()
             .ok()
     }
 
-    /// What to say when listing failed: an error with `--bucket`, a
-    /// warning otherwise.
-    fn report(&self, required: bool, report: &mut Report) {
-        let failed = |listed: &Listed| listed.get()?.as_ref().err().cloned();
-        let Some(error) = failed(&self.jars).or_else(|| failed(&self.files)) else {
-            return;
-        };
-        let item = if required {
-            Item::error(Code::SourceFailed, error.message)
-        } else {
-            Item::warning(Code::SourceFailed, error.message)
-        };
-        report.push(match error.help {
+    /// The warning when listing failed.
+    fn problem(&self) -> Option<Item> {
+        let error = self.jars.get()?.as_ref().err()?.clone();
+        let item = Item::warning(Code::SourceFailed, error.message);
+        Some(match error.help {
             Some(help) => item.help(help),
             None => item,
-        });
+        })
     }
 }
 
@@ -89,34 +75,58 @@ impl Listing<'_> {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Validation {
+    /// The questions that were answered.
+    pub topics: Vec<Topic>,
     pub servers: Vec<String>,
     pub no_rule: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+}
+
+/// Runs `work` and says that what it reports answers `topic`.
+fn on<T>(
+    report: &mut Report,
+    topic: Topic,
+    work: impl FnOnce(&mut Report) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let start = report.items().len();
+    let result = work(report)?;
+    report.set_topic(start, topic);
+    Ok(result)
 }
 
 pub fn validate(
     network: &Network,
     request: &ValidateRequest,
-    bucket: Option<&dyn Store>,
+    places: Places<'_>,
 ) -> Result<Report, Error> {
-    if request.bucket && bucket.is_none() {
-        return Err(Error::invalid(
-            "no bucket is configured",
-            "set the MCNET_BUCKET_ variables in the .env, or leave out --bucket",
-        ));
-    }
+    let topics: BTreeSet<Topic> = if request.topics.is_empty() {
+        Topic::ALL.into()
+    } else {
+        request.topics.clone()
+    };
     let listing = Listing {
-        store: bucket,
+        store: places.bucket,
         jars: OnceCell::new(),
-        files: OnceCell::new(),
     };
     let mut report = Report::new("validate");
-    let mut data = Validation::default();
+    let mut data = Validation {
+        topics: topics.iter().copied().collect(),
+        ..Validation::default()
+    };
     let folders_to_check = if let Some(server) = &request.server {
         network.select(Some(server))?;
         vec![server.to_string()]
     } else {
-        root_gitignore(network, &mut report);
-        unused_manifest_folders(network, &mut report)?;
+        if topics.contains(&Topic::Git) {
+            on(&mut report, Topic::Git, |report| {
+                root_gitignore(network, report);
+                Ok(())
+            })?;
+        }
+        if topics.contains(&Topic::Rules) {
+            on(&mut report, Topic::Rules, |report| {
+                unused_manifest_folders(network, report)
+            })?;
+        }
         network.server_folders()?
     };
     // Values of declared secrets, to find them copied elsewhere. Never shown.
@@ -147,14 +157,24 @@ pub fn validate(
             name: &name,
             env: &env,
             bucket: &listing,
-            require_bucket: request.bucket,
+            urls: places.urls,
+            topics: &topics,
         };
         if let Some(groups) = checks.run(&mut report, &mut variables)? {
             data.no_rule.insert(name.to_string(), groups);
         }
     }
-    env_example(network, &variables, &mut report);
-    listing.report(request.bucket, &mut report);
+    if topics.contains(&Topic::Git) {
+        on(&mut report, Topic::Git, |report| {
+            env_example(network, &variables, report);
+            Ok(())
+        })?;
+    }
+    on(&mut report, Topic::Sources, |report| {
+        report.extend(listing.problem());
+        Ok(())
+    })?;
+    report.sort_by_topic();
     report
         .set_data(&data)
         .expect("a validation always serializes");
@@ -166,14 +186,15 @@ struct ServerChecks<'a> {
     name: &'a ServerName,
     env: &'a Values,
     bucket: &'a Listing<'a>,
-    require_bucket: bool,
+    urls: Option<&'a UrlSource>,
+    topics: &'a BTreeSet<Topic>,
 }
 
 type Groups = BTreeMap<String, Vec<String>>;
 
 impl ServerChecks<'_> {
     /// Checks one server. Returns its files without a rule, grouped by
-    /// folder, when its rules could be read.
+    /// folder, when that was asked and its rules could be read.
     fn run(
         &self,
         report: &mut Report,
@@ -187,23 +208,51 @@ impl ServerChecks<'_> {
                 return Ok(None);
             }
         };
-        let (rules, complete) = self.rules(&server, report);
-        self.unused_plugin_manifests(&server, report)?;
+        let asked = |topic| self.topics.contains(&topic);
+        if asked(Topic::Sources) {
+            on(report, Topic::Sources, |report| {
+                self.sources(&server, report);
+                Ok(())
+            })?;
+        }
+        if asked(Topic::Jars) {
+            on(report, Topic::Jars, |report| {
+                self.pins(&server, report)?;
+                self.plugin_jars(&server, report)
+            })?;
+        }
+        if !asked(Topic::Rules) && !asked(Topic::Git) {
+            return Ok(None);
+        }
+        // Without its rules nothing can be said about Git either, so a
+        // manifest that cannot be read is reported for both.
+        let (rules, complete) = on(report, Topic::Rules, |report| {
+            Ok(self.rules(&server, report))
+        })?;
         for (source, secret) in rules.secrets() {
             variables
                 .entry(secret.env.to_string())
                 .or_insert_with(|| source.file.clone());
         }
-        self.pins(&server, report)?;
-        self.plugin_jars(&server, report)?;
-        if !complete {
+        if asked(Topic::Git) && complete {
+            on(report, Topic::Git, |report| {
+                self.gitignore(&rules, report);
+                self.declared_secrets(&rules, report)?;
+                self.plaintext_secrets(&rules, report)?;
+                self.bucket_files(&server, &rules, report)
+            })?;
+        }
+        if !asked(Topic::Rules) {
             return Ok(None);
         }
-        self.gitignore(&rules, report);
-        self.declared_secrets(&rules, report)?;
-        self.plaintext_secrets(&rules, report)?;
-        self.bucket_files(&server, &rules, report)?;
-        Ok(Some(self.files(&server, &rules, report)?))
+        on(report, Topic::Rules, |report| {
+            self.unused_plugin_manifests(&server, report)?;
+            if complete {
+                Ok(Some(self.files(&server, &rules, report)?))
+            } else {
+                Ok(None)
+            }
+        })
     }
 
     fn item(&self, item: Item) -> Item {
@@ -285,38 +334,10 @@ impl ServerChecks<'_> {
         Ok(())
     }
 
-    /// Checks the hash of every pinned file that is here, and lists the
-    /// pins without a url.
+    /// Checks the hash of every pinned file that is here.
     fn pins(&self, server: &Server, report: &mut Report) -> Result<(), Error> {
-        let files = layout::files_dir(self.name);
-        let pins = server
-            .runtime()
-            .iter()
-            .map(|pin| (pin.path.as_str(), &pin.sha256, pin.url.is_some()))
-            .chain(
-                server
-                    .plugins()
-                    .iter()
-                    .map(|plugin| (plugin.path.as_str(), &plugin.sha256, plugin.url.is_some())),
-            );
-        let mut without_url = Vec::new();
-        for (path, sha256, has_url) in pins {
-            let rel = format!("{files}/{path}");
-            if !has_url {
-                without_url.push((rel.clone(), sha256));
-            }
-            if self.require_bucket
-                && self
-                    .bucket
-                    .jars()
-                    .is_some_and(|jars| !jars.contains(sha256))
-            {
-                report.push(
-                    self.item(Item::error(Code::JarNotInBucket, "not in the bucket"))
-                        .path(rel.clone())
-                        .help("upload it with mcnet upload"),
-                );
-            }
+        for pin in server.pins() {
+            let rel = self.rel(&pin);
             if let Err(error) = self.network.check_path(&rel) {
                 self.invalid_file(report, &rel, &error);
                 continue;
@@ -329,66 +350,102 @@ impl ServerChecks<'_> {
                         "the pinned file is not on this machine",
                     ))
                     .path(rel)
-                    .help("put the pinned file there before running the server"),
+                    .help("run mcnet fetch"),
                 );
                 continue;
             }
             let actual = sha256_file(&os_path).map_err(Error::io_with("read", &os_path))?;
-            if &actual != sha256 {
+            if actual != pin.sha256 {
                 report.push(
                     self.item(Item::error(
                         Code::JarHashMismatch,
                         "the file differs from its pin",
                     ))
                     .path(rel)
-                    .help("put the pinned file back, or pin this one again"),
+                    .help("run mcnet fetch to put the pinned file back, or pin this one again"),
                 );
             }
         }
-        self.jars_without_url(without_url, report);
         Ok(())
     }
 
-    /// Warns about jars that only this machine has: without a url and,
-    /// when a bucket is configured, not in it.
-    fn jars_without_url(&self, mut without_url: Vec<(String, &Sha256)>, report: &mut Report) {
-        if without_url.is_empty() {
-            return;
-        }
-        let listed = self.bucket.jars();
-        if let Some(jars) = listed {
-            without_url.retain(|(_, sha256)| !jars.contains(sha256));
-        }
-        if without_url.is_empty() {
-            return;
-        }
-        let have = if without_url.len() == 1 {
-            "has"
-        } else {
-            "have"
+    fn rel(&self, pin: &Pin) -> String {
+        format!("{}/{}", layout::files_dir(self.name), pin.path)
+    }
+
+    /// Warns about the jars another machine cannot get: those with neither
+    /// a url that works nor a copy in the bucket.
+    fn sources(&self, server: &Server, report: &mut Report) {
+        let in_bucket = |pin: &Pin| {
+            self.bucket
+                .jars()
+                .is_some_and(|jars| jars.contains(&pin.sha256))
         };
-        let count = plural(without_url.len(), "pinned file");
-        let (message, help) = if listed.is_some() {
-            (
-                format!("{count} {have} no url and are not in the bucket"),
-                "upload them with mcnet upload, or add a url",
-            )
-        } else {
-            (
-                format!("{count} {have} no url"),
-                "without a url they exist only on this machine: add a url, or keep them in a bucket",
-            )
-        };
-        // With --bucket each missing jar already has its error.
-        if !(self.require_bucket && listed.is_some()) {
+        let (with_url, without_url): (Vec<Pin>, Vec<Pin>) =
+            server.pins().partition(|pin| pin.url.is_some());
+        for pin in without_url.iter().filter(|pin| !in_bucket(pin)) {
+            let (message, help) = if self.bucket.jars().is_some() {
+                (
+                    "it has no url and is not in the bucket",
+                    "upload it with mcnet upload, or add a url",
+                )
+            } else {
+                (
+                    "it has no url",
+                    "without a url it exists only on this machine: add a url, or keep it in a bucket",
+                )
+            };
             report.push(
                 self.item(Item::warning(Code::JarNoUrl, message))
-                    .path(layout::server_file(self.name))
+                    .path(self.rel(pin))
                     .help(help),
             );
         }
-        for (rel, _) in without_url {
-            report.push(self.item(Item::info(Code::JarNoUrl, "no url")).path(rel));
+        let Some(urls) = self.urls.filter(|_| !with_url.is_empty()) else {
+            return;
+        };
+        let probes: Vec<(&Pin, Probe)> = transfer(Kind::File, &with_url, |pin| {
+            let url = pin.url.as_ref().expect("only pins with a url");
+            Ok::<_, std::convert::Infallible>(urls.probe(url.as_str()))
+        })
+        .into_iter()
+        .flatten()
+        .flatten()
+        .zip(&with_url)
+        .map(|(probe, pin)| (pin, probe))
+        .collect();
+        // With no connection every url fails for the same reason.
+        if let [(_, Probe::Unreachable(why)), ..] = probes.as_slice()
+            && probes
+                .iter()
+                .all(|(_, probe)| matches!(probe, Probe::Unreachable(_)))
+        {
+            let count = plural(probes.len(), "url");
+            report.push(
+                self.item(Item::warning(
+                    Code::UrlFailed,
+                    format!("cannot check {count}: {why}"),
+                ))
+                .path(layout::server_file(self.name))
+                .help("check the internet connection of this machine"),
+            );
+            return;
+        }
+        for (pin, probe) in probes {
+            let why = match probe {
+                Probe::Works => continue,
+                Probe::Fails(status) => format!("its url answered {status}"),
+                Probe::Unreachable(why) => format!("its url does not answer: {why}"),
+            };
+            let item = if in_bucket(pin) {
+                Item::info(Code::UrlFailed, format!("{why}, but the bucket has it"))
+            } else {
+                Item::warning(Code::UrlFailed, why).help(format!(
+                    "fix its url in {}, or upload it with mcnet upload",
+                    layout::server_file(self.name)
+                ))
+            };
+            report.push(self.item(item).path(self.rel(pin)));
         }
     }
 
@@ -409,9 +466,9 @@ impl ServerChecks<'_> {
                 .find(|plugin| plugin.path.as_str() == format!("plugins/{}", file.rel));
             if pinned.is_none() {
                 report.push(
-                    self.item(Item::warning(
+                    self.item(Item::error(
                         Code::JarUnpinned,
-                        "no pin names this jar, so mcnet does not deploy it",
+                        "no pin names this jar, so other machines do not get it",
                     ))
                     .path(rel.clone())
                     .help("pin it with mcnet plugin add, or delete it"),
@@ -596,16 +653,6 @@ impl ServerChecks<'_> {
         let (mut outdated, mut conflicts) = (Vec::new(), Vec::new());
         for file in stored.files() {
             let rel = stored.rel(file.path);
-            if self.require_bucket
-                && let (Some(hash), Some(listed)) = (file.recorded, self.bucket.files())
-                && !listed.contains(hash)
-            {
-                report.push(
-                    self.item(Item::error(Code::FileNotInBucket, "not in the bucket"))
-                        .path(rel.clone())
-                        .help("run mcnet upload on a machine that has it"),
-                );
-            }
             match file.state {
                 State::Same => {}
                 State::New | State::Changed | State::Deleted => pending.push(rel),
@@ -725,7 +772,8 @@ impl ServerChecks<'_> {
             }
         }
         self.rule_usage(&all, &matched, &decided, report);
-        self.no_rule(server, &groups, report);
+        let empty = self.empty_manifests(server, rules, &walked.files, &groups, report);
+        self.no_rule(server, &groups, &empty, report);
         Ok(groups)
     }
 
@@ -817,8 +865,56 @@ impl ServerChecks<'_> {
         }
     }
 
-    /// Reports the files without a rule, one warning per group.
-    fn no_rule(&self, server: &Server, groups: &Groups, report: &mut Report) {
+    /// Warns about the plugins that have a folder but no rules, unless other
+    /// manifests decide all its files. Returns their folders. A plugin
+    /// without a folder has nothing to decide.
+    fn empty_manifests(
+        &self,
+        server: &Server,
+        rules: &Rules,
+        files: &[WalkedFile],
+        groups: &Groups,
+        report: &mut Report,
+    ) -> BTreeSet<String> {
+        let mut empty = BTreeSet::new();
+        for plugin in server.plugins() {
+            let manifest = layout::plugin_manifest(self.name, &plugin.name);
+            let has_rules = rules
+                .sources()
+                .iter()
+                .any(|source| source.file == manifest && !source.manifest.rules().is_empty());
+            let folder = format!("plugins/{}/", plugin.name);
+            let on_disk = format!("{}/{folder}", layout::files_dir(self.name));
+            if has_rules || !self.network.path(&on_disk).is_dir() {
+                continue;
+            }
+            let undecided = groups.get(&folder).map_or(0, Vec::len);
+            if undecided == 0 && files.iter().any(|file| file.rel.starts_with(&folder)) {
+                continue;
+            }
+            let message = match undecided {
+                0 => "the manifest has no rules".to_owned(),
+                count => format!("the manifest has no rules for {}", plural(count, "file")),
+            };
+            report.push(
+                self.item(Item::warning(Code::ManifestEmpty, message))
+                    .path(manifest)
+                    .help(format!("add rules that decide what is in {on_disk}")),
+            );
+            empty.insert(folder);
+        }
+        empty
+    }
+
+    /// Reports the files without a rule, one warning per group. The folders
+    /// in `reported` already have theirs.
+    fn no_rule(
+        &self,
+        server: &Server,
+        groups: &Groups,
+        reported: &BTreeSet<String>,
+        report: &mut Report,
+    ) {
         let files_dir = layout::files_dir(self.name);
         for (folder, files) in groups {
             let path = format!("{files_dir}/{folder}");
@@ -838,11 +934,13 @@ impl ServerChecks<'_> {
                     format!("add rules to {manifest}, or run with --verbose to list the files"),
                 )
             };
-            report.push(
-                self.item(Item::warning(Code::NoRule, message))
-                    .path(path)
-                    .help(help),
-            );
+            if !reported.contains(folder) {
+                report.push(
+                    self.item(Item::warning(Code::NoRule, message))
+                        .path(path)
+                        .help(help),
+                );
+            }
             // A top-level file is its own group: the warning already names it.
             if !folder.ends_with('/') {
                 continue;

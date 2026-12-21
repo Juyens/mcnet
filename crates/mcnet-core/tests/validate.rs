@@ -1,14 +1,20 @@
 //! `mcnet validate`.
 
 mod common;
+#[path = "common/stub.rs"]
+mod stub;
+
+use std::collections::BTreeSet;
 
 use mcnet_core::jar::sha256;
 use mcnet_core::model::ServerName;
 use mcnet_core::ops::rules::{SyncRequest, sync};
-use mcnet_core::ops::validate::{ValidateRequest, validate};
-use mcnet_core::report::{Code, Item, Level, Report};
+use mcnet_core::ops::validate::{Places, ValidateRequest, validate};
+use mcnet_core::report::{Code, Item, Level, Report, Topic};
+use mcnet_core::source::{Kind, MemoryStore, Store, UrlSource};
 
 use common::{Fixture, items, plugin_jar};
+use stub::Stub;
 
 /// A clean network: server `survival` with a runtime jar with a url, the
 /// `LuckPerms` plugin with a url, rules for every file and a current
@@ -68,15 +74,15 @@ fn sync_rules(fixture: &Fixture) {
 }
 
 fn run(fixture: &Fixture) -> Report {
-    validate(
-        &fixture.network,
-        &ValidateRequest {
-            server: None,
-            bucket: false,
-        },
-        None,
-    )
-    .unwrap()
+    ask(fixture, &[], Places::default())
+}
+
+fn ask(fixture: &Fixture, topics: &[Topic], places: Places<'_>) -> Report {
+    let request = ValidateRequest {
+        server: None,
+        topics: topics.iter().copied().collect(),
+    };
+    validate(&fixture.network, &request, places).unwrap()
 }
 
 /// The items that are not `info`, as `(level, code, path)`.
@@ -272,7 +278,7 @@ fn pins_are_checked_against_the_files() {
 }
 
 #[test]
-fn pins_without_a_url_are_one_warning() {
+fn each_pin_without_a_url_is_a_warning() {
     let fixture = fixture();
     let text = fixture.read("servers/survival/server.json");
     let text = text
@@ -280,9 +286,128 @@ fn pins_without_a_url_are_one_warning() {
         .replace(r#", "url": "https://example.com/LuckPerms.jar""#, "");
     fixture.write("servers/survival/server.json", text);
     let report = run(&fixture);
-    let item = only(&report, Level::Warning, Code::JarNoUrl);
-    assert_eq!(item.message.as_deref(), Some("2 pinned files have no url"));
-    assert_eq!(items(&report, Level::Info, Code::JarNoUrl).len(), 2);
+    let warnings = items(&report, Level::Warning, Code::JarNoUrl);
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].message.as_deref(), Some("it has no url"));
+    assert_eq!(
+        warnings[1].path.as_deref(),
+        Some("servers/survival/files/plugins/LuckPerms.jar")
+    );
+}
+
+/// Changes the urls of the fixture.
+fn set_urls(fixture: &Fixture, paper: &str, luckperms: &str) {
+    let text = fixture
+        .read("servers/survival/server.json")
+        .replace("https://example.com/paper.jar", paper)
+        .replace("https://example.com/LuckPerms.jar", luckperms);
+    fixture.write("servers/survival/server.json", text);
+}
+
+#[test]
+fn a_url_that_does_not_work_is_a_warning_unless_the_bucket_has_the_jar() {
+    let (fixture, stub, urls) = (fixture(), Stub::start(), UrlSource::new());
+    let served = |name: &str| format!("{}/files/{name}", stub.url);
+    set_urls(&fixture, &served("paper.jar"), &served("gone.jar"));
+    let files = [("paper.jar".to_owned(), b"paper".to_vec())];
+    stub.state.lock().unwrap().files.extend(files);
+    let places = Places {
+        bucket: None,
+        urls: Some(&urls),
+    };
+    let item = only(
+        &ask(&fixture, &[Topic::Sources], places),
+        Level::Warning,
+        Code::UrlFailed,
+    );
+    assert_eq!(item.message.as_deref(), Some("its url answered 404"));
+    assert_eq!(
+        item.path.as_deref(),
+        Some("servers/survival/files/plugins/LuckPerms.jar")
+    );
+
+    let bucket = MemoryStore::new();
+    let jar = plugin_jar("LuckPerms", "5.5.95");
+    bucket.put(Kind::Jar, &sha256(&jar), &jar).unwrap();
+    let places = Places {
+        bucket: Some(&bucket),
+        ..places
+    };
+    let report = ask(&fixture, &[Topic::Sources], places);
+    assert_eq!(problems(&report), []);
+    only(&report, Level::Info, Code::UrlFailed);
+}
+
+#[test]
+fn without_a_connection_the_urls_are_one_warning() {
+    let (fixture, urls) = (fixture(), UrlSource::new());
+    // A port that was free a moment ago: nobody listens there.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nobody = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    set_urls(&fixture, &format!("{nobody}/a"), &format!("{nobody}/b"));
+    let places = Places {
+        bucket: None,
+        urls: Some(&urls),
+    };
+    let item = only(&ask(&fixture, &[], places), Level::Warning, Code::UrlFailed);
+    let message = item.message.unwrap();
+    assert!(message.starts_with("cannot check 2 urls: "), "{message}");
+}
+
+#[test]
+fn each_question_answers_only_its_own() {
+    let fixture = fixture();
+    fixture.write("servers/survival/files/eula.txt", "x");
+    fixture.write("servers/survival/files/paper.jar", b"changed");
+    fixture.write("servers/survival/files/.gitignore", "*\n");
+    let text = fixture
+        .read("servers/survival/server.json")
+        .replace(r#", "url": "https://example.com/paper.jar""#, "");
+    fixture.write("servers/survival/server.json", text);
+    let codes = |topics: &[Topic]| -> Vec<_> {
+        let report = ask(&fixture, topics, Places::default());
+        let found = problems(&report).into_iter();
+        found.map(|(_, code, _)| code).collect()
+    };
+    assert_eq!(codes(&[Topic::Rules]), [Code::NoRule]);
+    assert_eq!(codes(&[Topic::Sources]), [Code::JarNoUrl]);
+    assert_eq!(codes(&[Topic::Jars]), [Code::JarHashMismatch]);
+    assert_eq!(codes(&[Topic::Git]), [Code::GitignoreStale]);
+    let all = [
+        Code::NoRule,
+        Code::JarNoUrl,
+        Code::JarHashMismatch,
+        Code::GitignoreStale,
+    ];
+    assert_eq!(codes(&[]), all);
+    assert_eq!(codes(&[Topic::Git, Topic::Rules]), [all[0], all[3]]);
+    let report = run(&fixture);
+    assert_eq!(report.items().last().unwrap().topic, Some(Topic::Git));
+}
+
+#[test]
+fn an_empty_manifest_is_a_warning_when_the_plugin_has_a_folder() {
+    let fixture = fixture();
+    let manifest = "manifests/survival/plugins/LuckPerms.json";
+    fixture.write(manifest, r#"{ "manifestVersion": 1, "rules": [] }"#);
+    sync_rules(&fixture);
+    let report = run(&fixture);
+    let item = only(&report, Level::Warning, Code::ManifestEmpty);
+    assert_eq!(item.path.as_deref(), Some(manifest));
+    assert_eq!(
+        item.message.as_deref(),
+        Some("the manifest has no rules for 1 file")
+    );
+    // The same problem is not told twice.
+    assert_eq!(items(&report, Level::Warning, Code::NoRule).len(), 0);
+    assert_eq!(items(&report, Level::Info, Code::NoRule).len(), 1);
+
+    let folder = fixture
+        .root()
+        .join("servers/survival/files/plugins/LuckPerms");
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(problems(&run(&fixture)), []);
 }
 
 #[test]
@@ -294,7 +419,7 @@ fn jars_in_plugins_are_checked() {
     );
     fixture.write("servers/survival/files/plugins/Broken.jar", b"not a zip");
     let report = run(&fixture);
-    let unpinned: Vec<_> = items(&report, Level::Warning, Code::JarUnpinned)
+    let unpinned: Vec<_> = items(&report, Level::Error, Code::JarUnpinned)
         .into_iter()
         .map(|item| item.path.clone().unwrap())
         .collect();
@@ -400,9 +525,9 @@ fn one_server_skips_the_network_checks() {
         &fixture.network,
         &ValidateRequest {
             server: Some(survival),
-            bucket: false,
+            topics: BTreeSet::new(),
         },
-        None,
+        Places::default(),
     )
     .unwrap();
     assert_eq!(
@@ -413,9 +538,9 @@ fn one_server_skips_the_network_checks() {
         &fixture.network,
         &ValidateRequest {
             server: Some("hub".parse().unwrap()),
-            bucket: false,
+            topics: BTreeSet::new(),
         },
-        None,
+        Places::default(),
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "there is no server hub");

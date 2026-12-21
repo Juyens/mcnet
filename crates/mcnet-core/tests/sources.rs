@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use mcnet_core::env::Values;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::Pin;
+use mcnet_core::network::Network;
 use mcnet_core::ops::bucket::{CheckRequest, check};
 use mcnet_core::source::{BucketConfig, BucketStore, Kind, Source, Store, UrlSource};
 
@@ -97,7 +98,12 @@ fn check_writes_and_removes_a_test_object() {
         write: true,
         dry_run: false,
     };
-    let report = check(&store, "my-jars", &request).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for folder in ["servers", "manifests"] {
+        std::fs::create_dir(temp.path().join(folder)).unwrap();
+    }
+    let network = Network::open(temp.path()).unwrap();
+    let report = check(&network, &store, "my-jars", &request).unwrap();
     assert!(report.ok());
     let state = stub.state.lock().unwrap();
     assert!(state.objects.is_empty());

@@ -67,7 +67,8 @@ fn a_server_goes_through_init_add_sync_validate_and_remove() {
     assert_eq!((code, stdout.as_str()), (0, ""));
     let (code, stdout) = mcnet(&root, &["validate"]);
     assert_eq!(code, 0, "{stdout}");
-    assert!(stdout.starts_with("validation passed"), "{stdout}");
+    assert!(stdout.starts_with("Rules    "), "{stdout}");
+    assert!(stdout.contains("\nJars     ok"), "{stdout}");
 
     // Without a terminal and without --yes nothing is deleted.
     assert_eq!(mcnet(&root, &["server", "remove", "lobby"]).0, 1);
@@ -386,9 +387,8 @@ fn jars_go_to_the_bucket_and_come_back() {
     );
     assert!(!stderr.contains(stub::SECRET_KEY));
     assert_eq!(mcnet(&root, &["upload"]).1, "nothing to upload\n");
-    let (code, _, stderr) = mcnet_all(&root, &["validate", "--bucket"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(!stderr.contains("jar-no-url"), "{stderr}");
+    let (code, stdout, stderr) = mcnet_all(&root, &["validate", "--sources"]);
+    assert_eq!((code, stdout.as_str()), (0, "Sources  ok\n"), "{stderr}");
 
     std::fs::remove_file(&jar).unwrap();
     let (code, _, stderr) = mcnet_all(&root, &["fetch"]);
@@ -505,7 +505,7 @@ fn bucket_files_travel_between_clones() {
     );
     assert_eq!(mcnet(&clone, &["upload"]).1, "nothing to upload\n");
     assert_eq!(git(&clone, &["status", "--short"]), "");
-    let (code, _, stderr) = mcnet_all(&clone, &["validate", "--bucket"]);
+    let (code, _, stderr) = mcnet_all(&clone, &["validate"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         mcnet(&clone, &["bucket", "prune", "--yes"]).1,

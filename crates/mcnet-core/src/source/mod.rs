@@ -17,7 +17,7 @@ pub use bucket::{BucketConfig, BucketStore};
 pub use local::LocalSource;
 pub use memory::MemoryStore;
 pub(crate) use transfer::{obtain_files, obtain_pins, transfer};
-pub use url::UrlSource;
+pub use url::{Probe, UrlSource};
 
 use crate::jar::sha256;
 use crate::model::{Pin, Sha256};

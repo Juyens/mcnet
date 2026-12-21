@@ -174,27 +174,123 @@ pub struct CheckRequest {
 struct CheckData<'a> {
     bucket: &'a str,
     jars: usize,
+    files: usize,
+    /// Objects no server uses; `None` when a server cannot be read.
+    unused: Option<usize>,
     /// Whether writing and deleting worked; `None` when not asked.
     write: Option<bool>,
 }
 
-/// Checks that the bucket can be listed and, with `write`, written.
-pub fn check(store: &dyn Store, bucket: &str, request: &CheckRequest) -> Result<Report, Error> {
+/// Checks that the bucket can be listed and, with `write`, written, that the
+/// network uses what it holds, and that it holds every bucket file.
+pub fn check(
+    network: &Network,
+    store: &dyn Store,
+    bucket: &str,
+    request: &CheckRequest,
+) -> Result<Report, Error> {
     let mut report = Report::new("bucket check").dry_run(request.dry_run);
-    let jars = store.list(Kind::Jar)?.len();
+    let (jars, files) = (store.list(Kind::Jar)?, store.list(Kind::File)?);
     let mut write = None;
     if request.write && !request.dry_run {
         test_write(store)?;
         write = Some(true);
     }
+    let unused = check_use(network, &jars, &files, &mut report);
     report
         .set_data(&CheckData {
             bucket,
-            jars,
+            jars: jars.len(),
+            files: files.len(),
+            unused,
             write,
         })
         .expect("check data always serializes");
     Ok(report)
+}
+
+/// Reports what the bucket holds for nobody and the bucket files it lacks.
+/// Returns how many objects are unused. A network that cannot be read does
+/// not stop the check of the bucket itself.
+fn check_use(
+    network: &Network,
+    jars: &[Object],
+    files: &[Object],
+    report: &mut Report,
+) -> Option<usize> {
+    let used = match Used::read(network) {
+        Ok(used) => used,
+        Err(error) => {
+            report.push(
+                Item::warning(
+                    Code::InvalidFile,
+                    format!("cannot tell what the network uses: {error}"),
+                )
+                .help("run mcnet validate"),
+            );
+            return None;
+        }
+    };
+    let unused: Vec<_> = jars
+        .iter()
+        .filter(|object| !used.jars.contains(&object.sha256))
+        .chain(
+            files
+                .iter()
+                .filter(|object| !used.files.contains_key(&object.sha256)),
+        )
+        .collect();
+    if !unused.is_empty() {
+        let size = unused.iter().map(|object| object.size).sum();
+        report.push(
+            Item::warning(
+                Code::BucketUnused,
+                format!(
+                    "no server uses {} of the bucket ({})",
+                    plural(unused.len(), "file"),
+                    format_size(size)
+                ),
+            )
+            .help(
+                "see them with mcnet bucket list --verbose, or delete them with mcnet bucket prune",
+            ),
+        );
+    }
+    let stored: BTreeSet<_> = files.iter().map(|object| &object.sha256).collect();
+    for (hash, (server, rel)) in &used.files {
+        if !stored.contains(hash) {
+            report.push(
+                Item::error(Code::FileNotInBucket, "not in the bucket")
+                    .server(server.clone())
+                    .path(rel.clone())
+                    .help("run mcnet upload on a machine that has it"),
+            );
+        }
+    }
+    Some(unused.len())
+}
+
+/// What the servers of a network use of the bucket.
+struct Used {
+    jars: BTreeSet<Sha256>,
+    /// With one of the places where each file goes.
+    files: BTreeMap<Sha256, (ServerName, String)>,
+}
+
+impl Used {
+    /// Fails when a server cannot be read: its objects would look unused.
+    fn read(network: &Network) -> Result<Self, Error> {
+        let pins = all_pins(network)?;
+        let jars = pins.into_iter().map(|pin| pin.pin.sha256).collect();
+        let mut files = BTreeMap::new();
+        for name in network.select(None)? {
+            for (path, hash) in network.load_bucket_files(&name)?.files() {
+                let rel = format!("{}/{path}", layout::files_dir(&name));
+                files.entry(hash.clone()).or_insert((name.clone(), rel));
+            }
+        }
+        Ok(Self { jars, files })
+    }
 }
 
 /// Stores a small object that no server pins, reads it back and deletes
@@ -794,19 +890,12 @@ pub fn prune(
     request: &PruneRequest,
     confirm: &dyn Confirm,
 ) -> Result<Report, Error> {
-    let used: BTreeSet<Sha256> = all_pins(network)?
-        .into_iter()
-        .map(|pin| pin.pin.sha256)
-        .collect();
-    if used.is_empty() {
+    let used = Used::read(network)?;
+    if used.jars.is_empty() {
         return Err(Error::invalid(
             "no server of the network pins any jar, so bucket prune would empty the bucket",
             "run it from the network that uses the bucket",
         ));
-    }
-    let mut used_files = BTreeSet::new();
-    for name in network.select(None)? {
-        used_files.extend(network.load_bucket_files(&name)?.files().values().cloned());
     }
     let now = SystemTime::now();
     let old_enough = |object: &Object| {
@@ -818,9 +907,13 @@ pub fn prune(
     };
     let mut unused = Vec::new();
     let mut young = Vec::new();
-    for (kind, used) in [(Kind::Jar, &used), (Kind::File, &used_files)] {
+    for kind in [Kind::Jar, Kind::File] {
         for object in store.list(kind)? {
-            if used.contains(&object.sha256) {
+            let in_use = match kind {
+                Kind::Jar => used.jars.contains(&object.sha256),
+                Kind::File => used.files.contains_key(&object.sha256),
+            };
+            if in_use {
                 continue;
             }
             if old_enough(&object) {

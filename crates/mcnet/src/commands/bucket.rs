@@ -32,7 +32,7 @@ pub fn run(command: &BucketCommand, global: &GlobalOptions) -> anyhow::Result<Ou
                 write: *write,
                 dry_run: global.dry_run,
             };
-            let report = check(&store, &name, &request)?;
+            let report = check(&network, &store, &name, &request)?;
             let access = if *write && !global.dry_run {
                 "read, write and delete access ok"
             } else {

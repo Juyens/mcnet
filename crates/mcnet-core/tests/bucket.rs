@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
 use mcnet_core::Error;
@@ -12,7 +12,7 @@ use mcnet_core::model::Pin;
 use mcnet_core::ops::bucket::{
     CheckRequest, FetchRequest, PruneRequest, UploadRequest, check, fetch, prune, upload,
 };
-use mcnet_core::ops::validate::{ValidateRequest, validate};
+use mcnet_core::ops::validate::{Places, ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer};
 use mcnet_core::report::{Code, Level, Report};
 use mcnet_core::source::{Kind, MemoryStore, Source, SourceError, Store};
@@ -399,26 +399,56 @@ fn prune_refuses_to_guess_what_is_used() {
 
 #[test]
 fn check_leaves_the_bucket_as_it_was() {
-    let store = filled_store();
+    let (fixture, store) = (fixture(), filled_store());
     let request = CheckRequest {
         write: true,
         dry_run: false,
     };
-    let report = check(&store, "jars", &request).unwrap();
+    let report = check(&fixture.network, &store, "jars", &request).unwrap();
     assert!(report.ok());
+    assert_eq!(codes(&report), BTreeMap::new());
     assert_eq!(store.len(), 2);
 }
 
-fn validation(fixture: &Fixture, bucket: bool, store: Option<&dyn Store>) -> Report {
-    validate(
-        &fixture.network,
-        &ValidateRequest {
-            server: None,
-            bucket,
-        },
-        store,
-    )
-    .unwrap()
+#[test]
+fn check_says_what_nobody_uses_and_what_is_missing() {
+    let (fixture, store) = (fixture(), store_with_unused());
+    let hash = sha256(b"model");
+    fixture.write(
+        "servers/survival/bucket.json",
+        format!(r#"{{ "bucketVersion": 1, "files": {{ "models/a.bin": "{hash}" }} }}"#),
+    );
+    let request = CheckRequest {
+        write: false,
+        dry_run: false,
+    };
+    let report = check(&fixture.network, &store, "jars", &request).unwrap();
+    let unused = items(&report, Level::Warning, Code::BucketUnused);
+    assert_eq!(
+        unused[0].message.as_deref(),
+        Some("no server uses 2 files of the bucket (10 B)")
+    );
+    let missing = items(&report, Level::Error, Code::FileNotInBucket);
+    assert_eq!(
+        missing[0].path.as_deref(),
+        Some("servers/survival/files/models/a.bin")
+    );
+    assert_eq!(report.data()["unused"], 2);
+
+    // A server that cannot be read does not hide whether the bucket works.
+    fixture.write("servers/broken/server.json", "{}");
+    let report = check(&fixture.network, &store, "jars", &request).unwrap();
+    assert!(report.ok());
+    assert_eq!(items(&report, Level::Warning, Code::InvalidFile).len(), 1);
+}
+
+fn validation(fixture: &Fixture, bucket: Option<&dyn Store>) -> Report {
+    let request = ValidateRequest {
+        server: None,
+        topics: BTreeSet::new(),
+    };
+    let places = Places { bucket, urls: None };
+    validate(&fixture.network, &request, places).unwrap()
 }
 
 fn codes(report: &Report) -> BTreeMap<&'static str, usize> {
@@ -442,25 +472,21 @@ fn validate_counts_jars_in_the_bucket_as_kept() {
         "manifests/survival/plugins/A.json",
         r#"{ "manifestVersion": 1, "rules": [] }"#,
     );
-    let without = codes(&validation(&fixture, false, None));
-    assert_eq!(without.get("jar-no-url"), Some(&1));
+    // Neither Paper nor the plugin has a url.
+    let without = codes(&validation(&fixture, None));
+    assert_eq!(without.get("jar-no-url"), Some(&2));
     let store = filled_store();
-    assert_eq!(
-        codes(&validation(&fixture, false, Some(&store))).get("jar-no-url"),
-        None
-    );
-    assert_eq!(
-        codes(&validation(&fixture, true, Some(&store))).get("jar-not-in-bucket"),
-        None
-    );
+    let with = codes(&validation(&fixture, Some(&store)));
+    assert_eq!(with.get("jar-no-url"), None);
 
     store.delete(Kind::Jar, &sha256(PLUGIN)).unwrap();
-    let report = validation(&fixture, false, Some(&store));
-    assert_eq!(codes(&report).get("jar-no-url"), Some(&1));
-    assert_eq!(codes(&report).get("jar-not-in-bucket"), None);
-    let report = validation(&fixture, true, Some(&store));
-    assert_eq!(codes(&report).get("jar-not-in-bucket"), Some(&1));
-    assert!(!report.ok());
+    let report = validation(&fixture, Some(&store));
+    let left = items(&report, Level::Warning, Code::JarNoUrl);
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        left[0].message.as_deref(),
+        Some("it has no url and is not in the bucket")
+    );
 }
 
 #[test]
@@ -468,19 +494,7 @@ fn validate_reports_a_bucket_it_cannot_list() {
     let fixture = fixture();
     let store = filled_store();
     store.fail_with("no network");
-    let report = validation(&fixture, false, Some(&store));
+    let report = validation(&fixture, Some(&store));
     assert_eq!(items(&report, Level::Warning, Code::SourceFailed).len(), 1);
-    assert_eq!(codes(&report).get("jar-no-url"), Some(&1));
-    let report = validation(&fixture, true, Some(&store));
-    assert_eq!(items(&report, Level::Error, Code::SourceFailed).len(), 1);
-    let error = validate(
-        &fixture.network,
-        &ValidateRequest {
-            server: None,
-            bucket: true,
-        },
-        None,
-    )
-    .unwrap_err();
-    assert_eq!(error.to_string(), "no bucket is configured");
+    assert_eq!(codes(&report).get("jar-no-url"), Some(&2));
 }

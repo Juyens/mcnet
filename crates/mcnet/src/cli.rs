@@ -1,9 +1,11 @@
 //! Command line arguments.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mcnet_core::model::{PluginName, ServerName, Text};
+use mcnet_core::report::Topic;
 
 /// Describe a Minecraft server network in Git and deploy it
 #[derive(Debug, Parser)]
@@ -122,12 +124,14 @@ pub enum Command {
         overwrite: bool,
     },
     /// Check the network without changing it
+    ///
+    /// Shows a summary. The options below show the details of one question,
+    /// and can be combined; --verbose shows every detail.
     Validate {
         #[command(flatten)]
         servers: ServerSelection,
-        /// Require every pinned jar and bucket file to be in the bucket
-        #[arg(long)]
-        bucket: bool,
+        #[command(flatten)]
+        topics: TopicSelection,
     },
     /// Replace this mcnet with the latest release
     Upgrade,
@@ -282,15 +286,45 @@ pub struct RunArgs {
     pub command: Vec<String>,
 }
 
-/// `--server <name>` or `--all`; every server when neither is given.
+/// `--server <name>`, or every server without it.
 #[derive(Debug, Args)]
 pub struct ServerSelection {
-    /// Only this server
-    #[arg(long, value_name = "NAME", conflicts_with = "all")]
+    /// Only this server [default: every server]
+    #[arg(long, value_name = "NAME")]
     pub server: Option<ServerName>,
-    /// Every server, the default
+}
+
+/// The questions of `validate`. Each flag is a separate switch.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Args)]
+pub struct TopicSelection {
+    /// Does every file have a rule?
     #[arg(long)]
-    pub all: bool,
+    pub rules: bool,
+    /// Can other machines get every jar? Checks the urls and the bucket
+    #[arg(long)]
+    pub sources: bool,
+    /// Are the jars in plugins/ the ones in server.json?
+    #[arg(long)]
+    pub jars: bool,
+    /// Is it safe to commit? Looks for secrets and files left out
+    #[arg(long)]
+    pub git: bool,
+}
+
+impl TopicSelection {
+    /// The chosen questions; none when no flag was given.
+    pub fn chosen(&self) -> BTreeSet<Topic> {
+        [
+            (self.rules, Topic::Rules),
+            (self.sources, Topic::Sources),
+            (self.jars, Topic::Jars),
+            (self.git, Topic::Git),
+        ]
+        .into_iter()
+        .filter_map(|(chosen, topic)| chosen.then_some(topic))
+        .collect()
+    }
 }
 
 impl Command {
@@ -376,6 +410,25 @@ mod tests {
             panic!("expected server add");
         };
         assert_eq!(runtime.len(), 2);
-        assert!(App::try_parse_from(["mcnet", "validate", "--server", "a", "--all"]).is_err());
+    }
+
+    #[test]
+    fn the_questions_of_validate_can_be_combined() {
+        let chosen = |arguments: &[&str]| {
+            let app = App::try_parse_from(["mcnet", "validate"].iter().chain(arguments)).unwrap();
+            let Command::Validate { topics, .. } = app.command else {
+                panic!("not validate");
+            };
+            topics.chosen().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(&[]), []);
+        assert_eq!(
+            chosen(&["--jars", "--server", "a", "--rules"]),
+            [Topic::Rules, Topic::Jars]
+        );
+        assert_eq!(
+            chosen(&["--sources", "--git"]),
+            [Topic::Sources, Topic::Git]
+        );
     }
 }

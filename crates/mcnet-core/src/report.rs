@@ -33,6 +33,33 @@ impl Level {
     }
 }
 
+/// The question of `validate` an item answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Topic {
+    /// Does every file have a rule?
+    Rules,
+    /// Can another machine get every jar?
+    Sources,
+    /// Are the jars here the pinned ones?
+    Jars,
+    /// Is it safe to commit?
+    Git,
+}
+
+impl Topic {
+    pub const ALL: [Self; 4] = [Self::Rules, Self::Sources, Self::Jars, Self::Git];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Topic::Rules => "rules",
+            Topic::Sources => "sources",
+            Topic::Jars => "jars",
+            Topic::Git => "git",
+        }
+    }
+}
+
 /// The stable kind of an item. Scripts and the app compare codes, never
 /// message text, so a code never changes once released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -53,8 +80,6 @@ pub enum Code {
     JarHashMismatch,
     /// A pinned jar that is not there.
     JarMissing,
-    /// A pinned jar the bucket does not have.
-    JarNotInBucket,
     /// An unused jar `prune` keeps because it was uploaded recently.
     JarYoung,
     /// A file of a `bucket` rule changed on this machine and not uploaded.
@@ -67,6 +92,8 @@ pub enum Code {
     FileConflict,
     /// A file of `bucket.json` the bucket does not have.
     FileNotInBucket,
+    /// Objects of the bucket no server uses.
+    BucketUnused,
     /// A source of jars that failed or gave the wrong bytes.
     SourceFailed,
     /// A rule that matches no file.
@@ -80,8 +107,13 @@ pub enum Code {
     ManifestMissing,
     /// A manifest that belongs to no server or plugin.
     ManifestUnused,
-    /// Pinned jars without a url: they exist only on this machine.
+    /// A manifest without rules for a plugin that has files.
+    ManifestEmpty,
+    /// A pinned jar without a url or a copy in the bucket: it exists only on
+    /// this machine.
     JarNoUrl,
+    /// The url of a pinned jar does not work.
+    UrlFailed,
     /// A jar in `plugins/` that no pin names.
     JarUnpinned,
     /// Two jars in `plugins/` for the same plugin.
@@ -134,20 +166,22 @@ impl Code {
             Code::SecretMissing => "secret-missing",
             Code::JarHashMismatch => "jar-hash-mismatch",
             Code::JarMissing => "jar-missing",
-            Code::JarNotInBucket => "jar-not-in-bucket",
             Code::JarYoung => "jar-young",
             Code::NotUploaded => "not-uploaded",
             Code::FileMissing => "file-missing",
             Code::FileOutdated => "file-outdated",
             Code::FileConflict => "file-conflict",
             Code::FileNotInBucket => "file-not-in-bucket",
+            Code::BucketUnused => "bucket-unused",
             Code::SourceFailed => "source-failed",
             Code::RuleUnused => "rule-unused",
             Code::RuleShadowed => "rule-shadowed",
             Code::InvalidFile => "invalid-file",
             Code::ManifestMissing => "manifest-missing",
             Code::ManifestUnused => "manifest-unused",
+            Code::ManifestEmpty => "manifest-empty",
             Code::JarNoUrl => "jar-no-url",
+            Code::UrlFailed => "url-failed",
             Code::JarUnpinned => "jar-unpinned",
             Code::JarDuplicate => "jar-duplicate",
             Code::JarPinMismatch => "jar-pin-mismatch",
@@ -197,6 +231,10 @@ impl Code {
 pub struct Item {
     pub level: Level,
     pub code: Code,
+    /// Only in the report of `validate`. An item without one is about the
+    /// whole network, such as a `server.json` that cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<Topic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerName>,
     /// The file or folder the item is about, with `/` separators.
@@ -216,6 +254,7 @@ impl Item {
         Self {
             level,
             code,
+            topic: None,
             server: None,
             path: None,
             message: None,
@@ -300,6 +339,18 @@ impl Report {
 
     pub fn extend(&mut self, items: impl IntoIterator<Item = Item>) {
         self.items.extend(items);
+    }
+
+    /// Says that the items from `start` on answer `topic`.
+    pub(crate) fn set_topic(&mut self, start: usize, topic: Topic) {
+        for item in &mut self.items[start..] {
+            item.topic.get_or_insert(topic);
+        }
+    }
+
+    /// Puts together the items of each topic, those without one first.
+    pub(crate) fn sort_by_topic(&mut self) {
+        self.items.sort_by_key(|item| item.topic);
     }
 
     /// Sets the command's own result, shown under `data` in JSON.
@@ -435,7 +486,9 @@ mod tests {
             Code::SecretMissing,
             Code::JarHashMismatch,
             Code::JarMissing,
-            Code::JarNotInBucket,
+            Code::BucketUnused,
+            Code::ManifestEmpty,
+            Code::UrlFailed,
             Code::JarYoung,
             Code::NotUploaded,
             Code::FileMissing,
