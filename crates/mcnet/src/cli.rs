@@ -93,6 +93,9 @@ pub enum Command {
         /// Leave out jars that are not on this machine instead of failing
         #[arg(long)]
         skip: bool,
+        /// Only jars without a url, which cannot be downloaded again
+        #[arg(long)]
+        private_only: bool,
     },
     /// Put in place the pinned files that are missing or changed
     Fetch {
@@ -137,6 +140,8 @@ pub enum Command {
         #[arg(long)]
         bucket: bool,
     },
+    /// Replace this mcnet with the latest release
+    Upgrade,
     /// Show the version and build information
     Version,
 }
@@ -291,6 +296,7 @@ impl Command {
             Command::Prune { .. } => "prune",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
+            Command::Upgrade => "upgrade",
             Command::Version => "version",
         }
     }

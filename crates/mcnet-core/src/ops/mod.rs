@@ -7,6 +7,7 @@ pub mod plugin;
 pub mod rules;
 pub mod run;
 pub mod server;
+pub mod upgrade;
 pub mod validate;
 
 /// A question for the user before a destructive change.

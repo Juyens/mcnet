@@ -66,6 +66,7 @@ fn upload_request() -> UploadRequest {
         server: None,
         force: false,
         skip: false,
+        private_only: false,
         dry_run: false,
     }
 }
@@ -132,6 +133,30 @@ fn upload_sends_nothing_when_a_jar_is_missing_unless_skipped() {
     assert!(report.ok());
     assert_eq!(items(&report, Level::Warning, Code::JarMissing).len(), 1);
     assert_eq!(store.len(), 1);
+}
+
+#[test]
+fn upload_of_private_jars_leaves_out_those_with_a_url() {
+    let fixture = fixture();
+    let rel = "servers/survival/server.json";
+    let text = std::fs::read_to_string(fixture.root().join(rel)).unwrap();
+    let public =
+        pinned("paper.jar", PAPER).replace(" }", r#", "url": "https://example.com/p.jar" }"#);
+    fixture.write(rel, text.replace(&pinned("paper.jar", PAPER), &public));
+    // A public jar that is not on this machine does not stop the upload.
+    delete(&fixture, "servers/survival/files/paper.jar");
+    let store = MemoryStore::new();
+    let mut request = upload_request();
+    request.private_only = true;
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert!(report.ok());
+    assert_eq!(changes(&report), 1);
+    assert!(store.contains(&sha256(PLUGIN)) && !store.contains(&sha256(PAPER)));
+
+    // Another server pins the same jar without a url, so it needs the bucket.
+    server(&fixture, "lobby", false);
+    upload(&fixture.network, &store, &request).unwrap();
+    assert!(store.contains(&sha256(PAPER)));
 }
 
 #[test]

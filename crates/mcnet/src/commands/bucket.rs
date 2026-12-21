@@ -33,12 +33,14 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
             servers,
             force,
             skip,
+            private_only,
         } => {
             let (store, _) = require_bucket(&network)?;
             let request = UploadRequest {
                 server: servers.server.clone(),
                 force: *force,
                 skip: *skip,
+                private_only: *private_only,
                 dry_run: global.dry_run,
             };
             let report = upload(&network, &store, &request)?;
