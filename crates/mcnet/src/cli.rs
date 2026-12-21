@@ -77,12 +77,6 @@ pub enum Command {
     Rules(RulesCommand),
     /// Start a server with its secrets filled in from the .env
     Run(RunArgs),
-    /// Check access to the bucket
-    Check {
-        /// Also upload, download and delete a test object
-        #[arg(long)]
-        write: bool,
-    },
     /// Upload the pinned jars and bucket files the bucket does not have
     Upload {
         #[command(flatten)]
@@ -106,15 +100,9 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Delete from the bucket what no server uses
-    Prune {
-        /// Keep what was uploaded more recently than this
-        #[arg(long, value_name = "DAYS", default_value_t = 1)]
-        min_age: u32,
-        /// Delete without asking
-        #[arg(long)]
-        yes: bool,
-    },
+    /// List, check or clean up the bucket
+    #[command(subcommand)]
+    Bucket(BucketCommand),
     /// Build servers for production from a network folder or a Git url
     Deploy {
         /// The network's folder, or the url of its repository
@@ -250,6 +238,34 @@ pub enum RulesCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum BucketCommand {
+    /// Show what the bucket holds, with each folder of files in one line
+    ///
+    /// With --verbose, each file has its own line.
+    List {
+        /// Only what is in this folder, relative to a server's files/ folder
+        folder: Option<String>,
+        #[command(flatten)]
+        servers: ServerSelection,
+    },
+    /// Check access to the bucket
+    Check {
+        /// Also upload, download and delete a test object
+        #[arg(long)]
+        write: bool,
+    },
+    /// Delete from the bucket what no server uses
+    Prune {
+        /// Keep what was uploaded more recently than this
+        #[arg(long, value_name = "DAYS", default_value_t = 1)]
+        min_age: u32,
+        /// Delete without asking
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 #[derive(Debug, Args)]
 pub struct RunArgs {
     /// The server to start
@@ -291,10 +307,11 @@ impl Command {
             Command::Rules(RulesCommand::Sync { .. }) => "rules sync",
             Command::Rules(RulesCommand::Explain { .. }) => "rules explain",
             Command::Run(_) => "run",
-            Command::Check { .. } => "check",
             Command::Upload { .. } => "upload",
             Command::Fetch { .. } => "fetch",
-            Command::Prune { .. } => "prune",
+            Command::Bucket(BucketCommand::List { .. }) => "bucket list",
+            Command::Bucket(BucketCommand::Check { .. }) => "bucket check",
+            Command::Bucket(BucketCommand::Prune { .. }) => "bucket prune",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
             Command::Upgrade => "upgrade",
