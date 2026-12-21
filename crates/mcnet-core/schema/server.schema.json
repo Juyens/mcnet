@@ -12,7 +12,7 @@
       "$ref": "#/$defs/Text"
     },
     "minecraft": {
-      "description": "Minecraft version the server runs. For a proxy, the one of the servers behind it.",
+      "description": "Minecraft version the server runs. A proxy has none.",
       "$ref": "#/$defs/Text"
     },
     "name": {
@@ -24,6 +24,11 @@
       "items": {
         "$ref": "#/$defs/Plugin"
       }
+    },
+    "proxy": {
+      "description": "Whether it is a proxy, such as Velocity, that connects players to other servers.",
+      "type": "boolean",
+      "default": false
     },
     "runtime": {
       "description": "Pinned files the server needs to start that are not plugins. Can be empty.",

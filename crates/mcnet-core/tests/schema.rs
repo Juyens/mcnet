@@ -139,6 +139,8 @@ fn schema_and_loader_agree_on_servers() {
         ("/minecraft", Some(json!("")), false),
         ("/loader", Some(json!("paper")), true),
         ("/loader", Some(json!("")), false),
+        ("/proxy", Some(json!(false)), true),
+        ("/proxy", Some(json!("yes")), false),
         ("/name", Some(json!("Survival")), false),
         ("/name", Some(json!("aux")), false),
         ("/name", Some(json!("a".repeat(33))), false),

@@ -145,21 +145,25 @@ pub enum ServerCommand {
     List,
     /// Create a server with its runtime pinned and empty rules
     #[command(
-        override_usage = "mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]",
-        after_help = "Example:\n  mcnet server add lobby --minecraft 26.3 --runtime paper.jar --loader paper"
+        override_usage = "mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]\n       mcnet server add <NAME> --proxy --runtime <FILE> [OPTIONS]",
+        after_help = "Examples:\n  mcnet server add lobby --minecraft 26.3 --runtime papermc:paper\n  mcnet server add lobby --minecraft 26.3 --runtime server.jar --loader paper\n  mcnet server add proxy --proxy --runtime papermc:velocity"
     )]
     Add {
         /// The server name
         name: ServerName,
         /// The Minecraft version the server runs; with --from, that of the
         /// other server by default
-        #[arg(long, value_name = "VERSION", required_unless_present = "from")]
+        #[arg(long, value_name = "VERSION", required_unless_present_any = ["proxy", "from"])]
         minecraft: Option<Text>,
-        /// A file the server needs to start, such as the server jar; repeat it
-        /// for more
+        /// Create a proxy, such as Velocity, which has no Minecraft version
+        #[arg(long, conflicts_with = "minecraft")]
+        proxy: bool,
+        /// A file the server needs to start, such as the server jar, or
+        /// papermc:<project>[@<version>] to download it; repeat it for more
         #[arg(long, value_name = "FILE", required = true)]
-        runtime: Vec<PathBuf>,
+        runtime: Vec<String>,
         /// The software that loads the plugins, such as paper or velocity
+        /// [default: the project of papermc:]
         #[arg(long, value_name = "LOADER")]
         loader: Option<Text>,
         /// Copy another server's plugins, manifests and git files
@@ -180,6 +184,9 @@ pub enum ServerCommand {
         /// The Minecraft version the server runs
         #[arg(long, value_name = "VERSION")]
         minecraft: Option<Text>,
+        /// Import it as a proxy, which has no Minecraft version
+        #[arg(long, conflicts_with = "minecraft")]
+        proxy: bool,
         /// The software that loads the plugins, such as paper or velocity
         #[arg(long, value_name = "LOADER")]
         loader: Option<Text>,
@@ -416,6 +423,16 @@ mod tests {
         assert!(add(&["hub"]).is_err());
         assert!(add(&["hub", "--runtime", "a.jar"]).is_err());
         assert!(add(&["hub", "--runtime", "a.jar", "--from", "lobby"]).is_ok());
+        assert!(add(&["hub", "--runtime", "a.jar", "--proxy"]).is_ok());
+        let both = [
+            "hub",
+            "--runtime",
+            "a.jar",
+            "--proxy",
+            "--minecraft",
+            "26.3",
+        ];
+        assert!(add(&both).is_err());
         // The name can also go last.
         let app = add(&[
             "--minecraft",

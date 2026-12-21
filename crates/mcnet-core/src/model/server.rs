@@ -26,8 +26,7 @@ pub struct Server {
     #[serde(rename = "serverVersion")]
     version: FormatVersion,
     name: ServerName,
-    /// Minecraft version the server runs. For a proxy, the one of the
-    /// servers behind it.
+    /// Minecraft version the server runs. A proxy has none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35,6 +34,10 @@ pub struct Server {
     )]
     #[schemars(with = "Text")]
     minecraft: Option<Text>,
+    /// Whether it is a proxy, such as Velocity, that connects players to other
+    /// servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    proxy: bool,
     /// Software that loads the plugins, with the name Modrinth gives it, such
     /// as paper or velocity.
     #[serde(
@@ -117,6 +120,7 @@ impl Server {
             version: FormatVersion,
             name,
             minecraft,
+            proxy: false,
             loader: None,
             runtime,
             plugins,
@@ -150,6 +154,17 @@ impl Server {
 
     pub fn minecraft(&self) -> Option<&Text> {
         self.minecraft.as_ref()
+    }
+
+    pub fn is_proxy(&self) -> bool {
+        self.proxy
+    }
+
+    /// The same server as a proxy, or not, checked again.
+    pub fn with_proxy(mut self, proxy: bool) -> Result<Self, FormatError> {
+        self.proxy = proxy;
+        self.check()?;
+        Ok(self)
     }
 
     pub fn loader(&self) -> Option<&Text> {
@@ -203,6 +218,11 @@ impl Server {
     /// Rejects two plugins with the same name, or two pins of the same
     /// file. Both compare without case, as Windows does with file names.
     fn check(&self) -> Result<(), FormatError> {
+        if self.proxy && self.minecraft.is_some() {
+            return Err(FormatError::Invalid(
+                "a proxy has no minecraft version".to_owned(),
+            ));
+        }
         let mut names = HashSet::new();
         for plugin in &self.plugins {
             if !names.insert(plugin.name.as_str().to_ascii_lowercase()) {
@@ -272,10 +292,17 @@ mod tests {
         assert!(server.minecraft().is_none() && server.loader().is_none());
         assert!(!server.to_json().contains("minecraft"));
         assert!(!server.to_json().contains("loader"));
-        let velocity = server.with_loader(Some("velocity".parse().unwrap()));
+        assert!(!server.to_json().contains("\"proxy\":"));
+        let velocity = server
+            .with_loader(Some("velocity".parse().unwrap()))
+            .with_proxy(true)
+            .unwrap();
         assert_eq!(Server::from_json(&velocity.to_json()).unwrap(), velocity);
         let null = minimal.replace(r#""plugins""#, r#""minecraft": null, "plugins""#);
         assert!(Server::from_json(&null).is_err());
+        let both = null.replace("null", r#""26.3", "proxy": true"#);
+        let error = Server::from_json(&both).unwrap_err().to_string();
+        assert!(error.contains("a proxy has no minecraft"), "{error}");
     }
 
     #[test]

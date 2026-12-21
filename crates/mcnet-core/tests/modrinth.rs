@@ -271,12 +271,14 @@ fn fixture() -> Fixture {
         &fixture.network,
         &server::AddRequest {
             name: "survival".parse().unwrap(),
-            runtime: vec![runtime],
+            runtime: vec![JarSource::File(runtime)],
             minecraft: Some("26.3".parse().unwrap()),
+            proxy: false,
             loader: None,
             from: None,
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     fixture

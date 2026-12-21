@@ -223,6 +223,8 @@ impl Resolver for ModrinthResolver {
             file_name: file.filename.clone(),
             bytes,
             url: Some(url),
+            version: None,
+            loader: None,
         })
     }
 
@@ -364,7 +366,7 @@ fn unknown_loader(loader: &str, loaders: &[Loader]) -> ResolveError {
     )
 }
 
-fn fail(message: impl Into<String>, help: Option<String>) -> ResolveError {
+pub(super) fn fail(message: impl Into<String>, help: Option<String>) -> ResolveError {
     ResolveError {
         message: message.into(),
         help,
@@ -389,7 +391,7 @@ fn sha512(bytes: &[u8]) -> String {
 }
 
 /// A path segment, percent-encoded.
-fn segment(text: &str) -> String {
+pub(super) fn segment(text: &str) -> String {
     use std::fmt::Write as _;
     let mut encoded = String::new();
     for byte in text.bytes() {

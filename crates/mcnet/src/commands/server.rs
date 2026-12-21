@@ -6,6 +6,7 @@ use mcnet_core::model::Text;
 use mcnet_core::ops::server::{
     AddRequest, ImportRequest, RemoveRequest, Summary, add, import, list, remove,
 };
+use mcnet_core::resolve::{JarSource, PaperMcResolver, Resolvers};
 
 use super::{Output, network};
 use crate::cli::{GlobalOptions, ServerCommand};
@@ -26,6 +27,7 @@ pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Ou
         ServerCommand::Add {
             name,
             minecraft,
+            proxy,
             runtime,
             loader,
             from,
@@ -33,18 +35,21 @@ pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Ou
             &network,
             &AddRequest {
                 name: name.clone(),
-                runtime: runtime.clone(),
+                runtime: runtime.iter().map(|text| JarSource::parse(text)).collect(),
                 minecraft: minecraft.clone(),
+                proxy: *proxy,
                 loader: loader.clone(),
                 from: from.clone(),
                 dry_run: global.dry_run,
             },
+            &resolvers(),
         )?,
         ServerCommand::Import {
             folder,
             runtime,
             name,
             minecraft,
+            proxy,
             loader,
         } => import(
             &network,
@@ -53,6 +58,7 @@ pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Ou
                 runtime: runtime.clone(),
                 name: name.clone(),
                 minecraft: minecraft.clone(),
+                proxy: *proxy,
                 loader: loader.clone(),
                 dry_run: global.dry_run,
             },
@@ -70,6 +76,18 @@ pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Ou
     Ok(Output::report(report))
 }
 
+/// Another address of the PaperMC API, such as a local stub in tests.
+const PAPERMC_API: &str = "MCNET_PAPERMC_API";
+
+/// The resolvers of server jars.
+fn resolvers() -> Resolvers {
+    let papermc = match std::env::var(PAPERMC_API) {
+        Ok(api) if !api.is_empty() => PaperMcResolver::with_api(api),
+        _ => PaperMcResolver::new(),
+    };
+    Resolvers::new().with(Box::new(papermc))
+}
+
 /// The servers in columns, or nothing without servers.
 fn table(servers: &[Summary]) -> String {
     if servers.is_empty() {
@@ -84,7 +102,11 @@ fn table(servers: &[Summary]) -> String {
     rows.extend(servers.iter().map(|server| {
         [
             server.name.to_string(),
-            or_not_set(&server.minecraft),
+            if server.proxy {
+                "proxy".to_owned()
+            } else {
+                or_not_set(&server.minecraft)
+            },
             or_not_set(&server.loader),
             server.plugins.to_string(),
         ]
@@ -113,19 +135,22 @@ mod tests {
         let server = |name: &str, minecraft: Option<&str>, loader: Option<&str>, plugins| Summary {
             name: name.parse().unwrap(),
             minecraft: minecraft.map(|text| text.parse().unwrap()),
+            proxy: loader == Some("velocity"),
             loader: loader.map(|text| text.parse().unwrap()),
             plugins,
         };
         let servers = [
             server("proxy", None, Some("velocity"), 3),
             server("survival", Some("26.3"), None, 37),
+            server("test", None, None, 0),
         ];
         assert_eq!(
             table(&servers),
             "\
 NAME      MINECRAFT  LOADER    PLUGINS
-proxy     not set    velocity  3
+proxy     proxy      velocity  3
 survival  26.3       not set   37
+test      not set    not set   0
 "
         );
         assert_eq!(table(&[]), "");

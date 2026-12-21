@@ -15,6 +15,7 @@ use mcnet_core::ops::run::{RunRequest, run};
 use mcnet_core::ops::validate::{Places, ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer, plugin, rules, server};
 use mcnet_core::report::{Code, Level, Report};
+use mcnet_core::resolve::{JarSource, Resolvers};
 use mcnet_core::source::{Kind, MemoryStore, Object, Source, SourceError, Store};
 
 use common::{Fixture, items, plugin_jar, write};
@@ -561,12 +562,14 @@ fn a_copied_server_fetches_the_files_from_this_machine() {
         &author.network,
         &server::AddRequest {
             name: "events".parse().unwrap(),
-            runtime: vec![runtime],
+            runtime: vec![JarSource::File(runtime)],
             minecraft: None,
+            proxy: false,
             loader: None,
             from: Some("survival".parse().unwrap()),
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     assert_eq!(

@@ -5,12 +5,11 @@ mod common;
 use mcnet_core::Error;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::{Manifest, Server, ServerName};
-use mcnet_core::network::layout;
-use mcnet_core::ops::server::{
-    AddRequest, ImportRequest, RemoveRequest, add, import, list, remove,
-};
-use mcnet_core::ops::{Always, Answer};
-use mcnet_core::report::{Code, Level};
+use mcnet_core::network::{Network, layout};
+use mcnet_core::ops::server::{AddRequest, ImportRequest, RemoveRequest, import, list, remove};
+use mcnet_core::ops::{Always, Answer, server};
+use mcnet_core::report::{Code, Level, Report};
+use mcnet_core::resolve::{JarSource, Resolvers};
 
 use common::{Fixture, changes, items, plugin_jar, write};
 
@@ -18,13 +17,18 @@ fn name(text: &str) -> ServerName {
     text.parse().unwrap()
 }
 
+fn add(network: &Network, request: &AddRequest) -> Result<Report, Error> {
+    server::add(network, request, &Resolvers::new())
+}
+
 fn add_request(fixture: &Fixture, server: &str) -> AddRequest {
     let runtime = fixture.outside("downloads/paper-26.3.jar");
     write(&runtime, b"paper");
     AddRequest {
         name: name(server),
-        runtime: vec![runtime],
+        runtime: vec![JarSource::File(runtime)],
         minecraft: Some("26.3".parse().unwrap()),
+        proxy: false,
         loader: None,
         from: None,
         dry_run: false,
@@ -75,7 +79,9 @@ fn add_creates_a_server_with_its_runtime() {
 fn add_checks_before_writing() {
     let fixture = Fixture::new();
     let mut request = add_request(&fixture, "hub");
-    request.runtime.push(fixture.outside("missing.jar"));
+    request
+        .runtime
+        .push(JarSource::File(fixture.outside("missing.jar")));
     let error = add(&fixture.network, &request).unwrap_err();
     assert!(
         error.to_string().contains("missing.jar not found"),
@@ -203,6 +209,7 @@ fn import_adopts_a_server_folder() {
             runtime: vec!["paper.jar".into()],
             name: None,
             minecraft: None,
+            proxy: false,
             loader: None,
             dry_run: false,
         },
@@ -258,6 +265,7 @@ fn import_refuses_what_it_cannot_identify() {
         runtime: vec!["paper.jar".into()],
         name: Some(name("lobby")),
         minecraft: None,
+        proxy: false,
         loader: None,
         dry_run: false,
     };
@@ -290,6 +298,7 @@ fn import_refuses_a_folder_that_overlaps_the_network() {
         runtime: vec![],
         name: Some(name("all")),
         minecraft: None,
+        proxy: false,
         loader: None,
         dry_run: false,
     };
@@ -459,4 +468,27 @@ fn a_broken_server_does_not_hide_the_others() {
     assert_eq!(servers.len(), 1);
     let broken = items(&report, Level::Error, Code::InvalidFile);
     assert_eq!(broken[0].path.as_deref(), Some("servers/broken/"));
+}
+
+#[test]
+fn a_proxy_has_no_version() {
+    let fixture = Fixture::new();
+    let mut request = add_request(&fixture, "proxy");
+    request.proxy = true;
+    let error = add(&fixture.network, &request).unwrap_err();
+    assert_eq!(error.to_string(), "a proxy has no Minecraft version");
+    request.minecraft = None;
+    request.loader = Some("velocity".parse().unwrap());
+    add(&fixture.network, &request).unwrap();
+    let proxy = fixture.network.load_server(&name("proxy")).unwrap();
+    assert!(proxy.is_proxy() && proxy.minecraft().is_none());
+
+    // A copy of a proxy is one too.
+    let mut request = add_request(&fixture, "proxy-2");
+    request.minecraft = None;
+    request.from = Some(name("proxy"));
+    add(&fixture.network, &request).unwrap();
+    let (_, servers) = list(&fixture.network).unwrap();
+    assert!(servers.iter().all(|server| server.proxy));
+    assert_eq!(servers[1].loader.as_ref().unwrap().as_str(), "velocity");
 }

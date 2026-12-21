@@ -258,6 +258,7 @@ error: the following required arguments were not provided:
   --minecraft <VERSION>
 
 Usage: mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]
+       mcnet server add <NAME> --proxy --runtime <FILE> [OPTIONS]
 
 For more information, try '--help'.
 

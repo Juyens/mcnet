@@ -16,7 +16,7 @@ use crate::model::{
 use crate::network::{Network, Owner, Rules, Source, is_jar, is_reserved, layout, walk};
 use crate::plan::Plan;
 use crate::report::{Code, Item, Report};
-use crate::resolve::{JarSource, Options, ResolveContext, ResolveError, Resolvers};
+use crate::resolve::{JarSource, Options, ResolveContext, ResolveError, Resolved, Resolvers};
 
 /// The folder of plugin jars, relative to `files/`.
 const PLUGINS: &str = "plugins";
@@ -427,37 +427,11 @@ fn fetch(
             })
         }
         JarSource::Resolve { scheme, spec } => {
-            let Some(resolver) = resolvers.get(scheme) else {
-                let known: Vec<_> = resolvers
-                    .iter()
-                    .map(|r| format!("{}:", r.scheme()))
-                    .collect();
-                let help = if known.is_empty() {
-                    "pass the path of a jar file".to_owned()
-                } else {
-                    format!(
-                        "pass the path of a jar file or a {} source",
-                        known.join(" or ")
-                    )
-                };
-                return Err(Error::invalid(format!("unknown source {scheme}:"), help));
-            };
-            if let Some(option) = options
-                .keys()
-                .find(|option| !resolver.options().contains(&option.as_str()))
-            {
-                return Err(Error::invalid(
-                    format!("{scheme}: does not take --{option}"),
-                    format!("leave out --{option}"),
-                ));
-            }
             let context = ResolveContext {
                 minecraft: server.minecraft().cloned(),
                 loader: server.loader().cloned(),
             };
-            let jar = resolver
-                .resolve(spec, options, &context)
-                .map_err(|error| resolve_error(scheme, error))?;
+            let jar = resolve(scheme, spec, options, &context, resolvers)?;
             Ok(Fetched {
                 file_name: jar.file_name,
                 bytes: jar.bytes,
@@ -465,6 +439,43 @@ fn fetch(
             })
         }
     }
+}
+
+/// Hands `spec` to the resolver of `scheme`.
+pub(super) fn resolve(
+    scheme: &str,
+    spec: &str,
+    options: &Options,
+    context: &ResolveContext,
+    resolvers: &Resolvers,
+) -> Result<Resolved, Error> {
+    let Some(resolver) = resolvers.get(scheme) else {
+        let known: Vec<_> = resolvers
+            .iter()
+            .map(|r| format!("{}:", r.scheme()))
+            .collect();
+        let help = if known.is_empty() {
+            "pass the path of a jar file".to_owned()
+        } else {
+            format!(
+                "pass the path of a jar file or a {} source",
+                known.join(" or ")
+            )
+        };
+        return Err(Error::invalid(format!("unknown source {scheme}:"), help));
+    };
+    if let Some(option) = options
+        .keys()
+        .find(|option| !resolver.options().contains(&option.as_str()))
+    {
+        return Err(Error::invalid(
+            format!("{scheme}: does not take --{option}"),
+            format!("leave out --{option}"),
+        ));
+    }
+    resolver
+        .resolve(spec, options, context)
+        .map_err(|error| resolve_error(scheme, error))
 }
 
 fn resolve_error(scheme: &str, error: ResolveError) -> Error {
