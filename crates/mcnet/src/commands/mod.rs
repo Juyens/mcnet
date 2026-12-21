@@ -9,7 +9,7 @@ mod rules;
 mod run;
 mod server;
 mod transfer;
-mod upgrade;
+pub mod upgrade;
 mod validate;
 mod version;
 

@@ -51,6 +51,22 @@ struct Asset {
     digest: Option<String>,
 }
 
+impl Release {
+    fn version(&self) -> &str {
+        self.tag_name.strip_prefix('v').unwrap_or(&self.tag_name)
+    }
+}
+
+fn agent(limit: Option<Duration>) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(limit)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .user_agent(crate::USER_AGENT)
+        .build()
+        .into()
+}
+
 impl Default for Releases {
     fn default() -> Self {
         Self::new()
@@ -65,15 +81,22 @@ impl Releases {
 
     /// The releases of the repository at another address, for tests.
     pub fn with_api(api: &str) -> Self {
-        let config = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .user_agent(crate::USER_AGENT)
-            .build();
         Self {
             latest: format!("{}/releases/latest", api.trim_end_matches('/')),
-            agent: config.into(),
+            agent: agent(None),
         }
+    }
+
+    /// Gives up on every request after `limit`.
+    #[must_use]
+    pub fn with_timeout(mut self, limit: Duration) -> Self {
+        self.agent = agent(Some(limit));
+        self
+    }
+
+    /// The version of the latest release.
+    pub fn latest_version(&self) -> Result<String, Error> {
+        Ok(self.latest()?.version().to_owned())
     }
 
     fn latest(&self) -> Result<Release, Error> {
@@ -135,10 +158,7 @@ impl Releases {
 /// a newer one the report has no changes.
 pub fn upgrade(releases: &Releases, request: &UpgradeRequest) -> Result<Report, Error> {
     let release = releases.latest()?;
-    let latest = release
-        .tag_name
-        .strip_prefix('v')
-        .unwrap_or(&release.tag_name);
+    let latest = release.version();
     let (Some(new), Some(old)) = (numbers(latest), numbers(&request.current)) else {
         return Err(Error::invalid(
             format!("cannot compare version {} with {latest}", request.current),
@@ -194,7 +214,8 @@ fn asset_name() -> Option<&'static str> {
     }
 }
 
-fn numbers(version: &str) -> Option<[u64; 3]> {
+/// The parts of a version, or `None` when it is not three numbers.
+pub(super) fn numbers(version: &str) -> Option<[u64; 3]> {
     let parts: Vec<u64> = version
         .split('.')
         .map(str::parse)
