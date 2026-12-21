@@ -7,6 +7,7 @@ use mcnet_core::network::Owner;
 use mcnet_core::ops::rules::{ExplainRequest, Reason, SyncRequest, explain, sync};
 use mcnet_core::ops::server::{AddRequest, add};
 use mcnet_core::report::{Code, Level};
+use mcnet_core::resolve::{JarSource, Resolvers};
 
 use common::{Fixture, changes, items, write};
 
@@ -24,11 +25,14 @@ fn fixture() -> Fixture {
         &fixture.network,
         &AddRequest {
             name: name("survival"),
-            runtime: vec![runtime],
-            minecraft: None,
+            runtime: vec![JarSource::File(runtime)],
+            minecraft: Some("26.3".parse().unwrap()),
+            proxy: false,
+            loader: None,
             from: None,
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     let server = fixture.read("servers/survival/server.json").replace(

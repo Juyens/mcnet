@@ -1,4 +1,4 @@
-//! `mcnet upload` and `fetch`, and `bucket check` and `prune`: jars in the
+//! `mcnet upload` and `fetch`, and `bucket status` and `prune`: jars in the
 //! bucket.
 //!
 //! The bucket keeps every jar as `jars/<sha256>.jar` and every file of a
@@ -20,9 +20,10 @@ use crate::model::{Pin, ServerName, Sha256};
 use crate::network::{Network, layout};
 use crate::ops::rules::stale_gitignore;
 use crate::plan::{Plan, write_file};
+use crate::progress;
 use crate::report::{Code, Item, Report};
 use crate::source::{
-    Kind, LocalSource, Object, Source, Store, obtain_files, obtain_pins, transfer,
+    Kind, LocalSource, Object, Source, Store, StoreError, obtain_files, obtain_pins, transfer,
 };
 
 /// A pinned file of one server.
@@ -164,63 +165,204 @@ fn selected_pins(
 }
 
 #[derive(Debug, Clone)]
-pub struct CheckRequest {
-    /// Also upload, download and delete a test object.
-    pub write: bool,
+pub struct StatusRequest {
+    /// The bucket as the settings name it, for the report.
+    pub bucket: String,
+    pub endpoint: String,
+    pub prefix: Option<String>,
+    /// Without writing, so without trying to write and delete.
     pub dry_run: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct CheckData<'a> {
-    bucket: &'a str,
-    jars: usize,
-    /// Whether writing and deleting worked; `None` when not asked.
-    write: Option<bool>,
+/// What `bucket status` found.
+#[derive(Debug, Clone, Serialize)]
+pub struct Status {
+    pub bucket: String,
+    pub endpoint: String,
+    pub prefix: Option<String>,
+    /// Whether a test object could be stored, and then deleted; `None` when
+    /// not tried, as with `--dry-run`.
+    pub write: Option<bool>,
+    pub delete: Option<bool>,
+    /// Objects of mcnet in the bucket, inside the prefix.
+    pub objects: usize,
+    pub bytes: u64,
+    /// Objects no server uses; `None` when a server cannot be read.
+    pub unused: Option<usize>,
+    /// Files of `bucket.json` the bucket does not have.
+    pub missing: Option<usize>,
 }
 
-/// Checks that the bucket can be listed and, with `write`, written.
-pub fn check(store: &dyn Store, bucket: &str, request: &CheckRequest) -> Result<Report, Error> {
-    let mut report = Report::new("bucket check").dry_run(request.dry_run);
-    let jars = store.list(Kind::Jar)?.len();
-    let mut write = None;
-    if request.write && !request.dry_run {
-        test_write(store)?;
-        write = Some(true);
-    }
+/// Says whether the bucket can be read, written and cleaned up, what it
+/// holds, and whether the network uses it all. Only a bucket that cannot be
+/// listed is an error of the command.
+pub fn status(
+    network: &Network,
+    store: &dyn Store,
+    request: &StatusRequest,
+) -> Result<(Report, Status), Error> {
+    let mut report = Report::new("bucket status").dry_run(request.dry_run);
+    let listing = progress::task("Listing", format!("bucket {}", request.bucket), None);
+    let (jars, files) = (store.list(Kind::Jar)?, store.list(Kind::File)?);
+    drop(listing);
+    let (write, delete) = if request.dry_run {
+        (None, None)
+    } else {
+        let (write, delete) = try_write(store, &mut report)?;
+        (Some(write), delete)
+    };
+    let (unused, missing) = match check_use(network, &jars, &files, &mut report) {
+        Some((unused, missing)) => (Some(unused), Some(missing)),
+        None => (None, None),
+    };
+    let status = Status {
+        bucket: request.bucket.clone(),
+        endpoint: request.endpoint.clone(),
+        prefix: request.prefix.clone(),
+        write,
+        delete,
+        objects: jars.len() + files.len(),
+        bytes: jars.iter().chain(&files).map(|object| object.size).sum(),
+        unused,
+        missing,
+    };
     report
-        .set_data(&CheckData {
-            bucket,
-            jars,
-            write,
-        })
-        .expect("check data always serializes");
-    Ok(report)
+        .set_data(&status)
+        .expect("a status always serializes");
+    Ok((report, status))
+}
+
+/// Reports what the bucket holds for nobody and the bucket files it lacks.
+/// Returns how many objects are unused and how many files are missing. A
+/// network that cannot be read does
+/// not stop the check of the bucket itself.
+fn check_use(
+    network: &Network,
+    jars: &[Object],
+    files: &[Object],
+    report: &mut Report,
+) -> Option<(usize, usize)> {
+    let used = match Used::read(network) {
+        Ok(used) => used,
+        Err(error) => {
+            report.push(
+                Item::warning(
+                    Code::InvalidFile,
+                    format!("cannot tell what the network uses: {error}"),
+                )
+                .help("run mcnet validate"),
+            );
+            return None;
+        }
+    };
+    let unused: Vec<_> = jars
+        .iter()
+        .filter(|object| !used.jars.contains(&object.sha256))
+        .chain(
+            files
+                .iter()
+                .filter(|object| !used.files.contains_key(&object.sha256)),
+        )
+        .collect();
+    if !unused.is_empty() {
+        let size = unused.iter().map(|object| object.size).sum();
+        report.push(
+            Item::warning(
+                Code::BucketUnused,
+                format!(
+                    "no server uses {} of the bucket ({})",
+                    plural(unused.len(), "file"),
+                    format_size(size)
+                ),
+            )
+            .help(
+                "see them with mcnet bucket list --verbose, or delete them with mcnet bucket prune",
+            ),
+        );
+    }
+    let stored: BTreeSet<_> = files.iter().map(|object| &object.sha256).collect();
+    let mut missing = 0;
+    for (hash, (server, rel)) in &used.files {
+        if !stored.contains(hash) {
+            missing += 1;
+            report.push(
+                Item::error(Code::FileNotInBucket, "not in the bucket")
+                    .server(server.clone())
+                    .path(rel.clone())
+                    .help("run mcnet upload on a machine that has it"),
+            );
+        }
+    }
+    Some((unused.len(), missing))
+}
+
+/// What the servers of a network use of the bucket.
+struct Used {
+    jars: BTreeSet<Sha256>,
+    /// With one of the places where each file goes.
+    files: BTreeMap<Sha256, (ServerName, String)>,
+}
+
+impl Used {
+    /// Fails when a server cannot be read: its objects would look unused.
+    fn read(network: &Network) -> Result<Self, Error> {
+        let pins = all_pins(network)?;
+        let jars = pins.into_iter().map(|pin| pin.pin.sha256).collect();
+        let mut files = BTreeMap::new();
+        for name in network.select(None)? {
+            for (path, hash) in network.load_bucket_files(&name)?.files() {
+                let rel = format!("{}/{path}", layout::files_dir(&name));
+                files.entry(hash.clone()).or_insert((name.clone(), rel));
+            }
+        }
+        Ok(Self { jars, files })
+    }
 }
 
 /// Stores a small object that no server pins, reads it back and deletes
-/// it. A delete that fails leaves it for `prune`.
-fn test_write(store: &dyn Store) -> Result<(), Error> {
+/// it. Returns whether it could be written, and whether it could then be
+/// deleted, with a warning for what failed. One left behind is for `prune`.
+fn try_write(store: &dyn Store, report: &mut Report) -> Result<(bool, Option<bool>), Error> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let bytes = format!("mcnet check {nanos} {}", std::process::id()).into_bytes();
+    let bytes = format!("mcnet status {nanos} {}", std::process::id()).into_bytes();
     let pin = Pin {
-        path: "check.jar".parse().expect("a valid path"),
+        path: "status.jar".parse().expect("a valid path"),
         version: None,
         sha256: sha256(&bytes),
         url: None,
     };
-    store.put(Kind::Jar, &pin.sha256, &bytes)?;
+    let problem = |what: &str, error: StoreError| {
+        let item = Item::warning(
+            Code::SourceFailed,
+            format!("cannot {what}: {}", error.message),
+        );
+        match error.help {
+            Some(help) => item.help(help),
+            None => item,
+        }
+    };
+    if let Err(error) = store.put(Kind::Jar, &pin.sha256, &bytes) {
+        report.push(problem("write to the bucket", error));
+        return Ok((false, None));
+    }
     let read = store.fetch(&pin);
-    store.delete(Kind::Jar, &pin.sha256)?;
+    let deleted = match store.delete(Kind::Jar, &pin.sha256) {
+        Ok(()) => true,
+        Err(error) => {
+            report.push(problem("delete from the bucket", error));
+            false
+        }
+    };
     if read?.as_deref() != Some(&bytes[..]) {
         return Err(Error::invalid(
             "the bucket did not return the test object as written",
             "check that the endpoint and bucket are the right ones",
         ));
     }
-    Ok(())
+    Ok((true, Some(deleted)))
 }
 
 /// Each flag of the command is a separate switch.
@@ -292,7 +434,7 @@ pub fn upload(
     }
     let mut uploaded = Vec::new();
     if !skipped || request.skip {
-        let sent = transfer(Kind::Jar, &wanted, |pin| {
+        let sent = transfer(Kind::Jar, ("Uploading", "jars"), &wanted, |pin| {
             if request.dry_run {
                 return Ok(());
             }
@@ -461,12 +603,17 @@ fn upload_files(
             }
         }
     }
-    let sent = transfer(Kind::File, &to_send, |(_, rel, hash)| {
-        if request.dry_run {
-            return Ok(());
-        }
-        send_file(network, store, rel, hash)
-    });
+    let sent = transfer(
+        Kind::File,
+        ("Uploading", "files"),
+        &to_send,
+        |(_, rel, hash)| {
+            if request.dry_run {
+                return Ok(());
+            }
+            send_file(network, store, rel, hash)
+        },
+    );
     let sent = to_send.iter().zip(sent).map(|((stored, rel, hash), sent)| {
         let change = Item::change(Code::Upload, rel.clone()).server(stored.server().clone());
         (*hash, change, sent)
@@ -794,19 +941,12 @@ pub fn prune(
     request: &PruneRequest,
     confirm: &dyn Confirm,
 ) -> Result<Report, Error> {
-    let used: BTreeSet<Sha256> = all_pins(network)?
-        .into_iter()
-        .map(|pin| pin.pin.sha256)
-        .collect();
-    if used.is_empty() {
+    let used = Used::read(network)?;
+    if used.jars.is_empty() {
         return Err(Error::invalid(
             "no server of the network pins any jar, so bucket prune would empty the bucket",
             "run it from the network that uses the bucket",
         ));
-    }
-    let mut used_files = BTreeSet::new();
-    for name in network.select(None)? {
-        used_files.extend(network.load_bucket_files(&name)?.files().values().cloned());
     }
     let now = SystemTime::now();
     let old_enough = |object: &Object| {
@@ -818,9 +958,13 @@ pub fn prune(
     };
     let mut unused = Vec::new();
     let mut young = Vec::new();
-    for (kind, used) in [(Kind::Jar, &used), (Kind::File, &used_files)] {
+    for kind in [Kind::Jar, Kind::File] {
         for object in store.list(kind)? {
-            if used.contains(&object.sha256) {
+            let in_use = match kind {
+                Kind::Jar => used.jars.contains(&object.sha256),
+                Kind::File => used.files.contains_key(&object.sha256),
+            };
+            if in_use {
                 continue;
             }
             if old_enough(&object) {
@@ -855,6 +999,7 @@ pub fn prune(
     }
     let mut report = Report::new("bucket prune").dry_run(request.dry_run);
     let mut deleted = Vec::new();
+    let deleting = progress::task("Deleting", "files", Some(unused.len()));
     for (kind, object) in &unused {
         if !request.dry_run
             && let Err(error) = store.delete(*kind, &object.sha256)
@@ -862,6 +1007,7 @@ pub fn prune(
             report.push(failed(error.message, error.help));
             break;
         }
+        deleting.add(1);
         deleted.push(object.sha256.clone());
         report.push(
             Item::change(Code::Delete, kind.key(&object.sha256)).message(describe(*kind, object)),

@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::{Kind, Obtained, Source, obtain, obtain_file};
 use crate::model::{Pin, Sha256};
+use crate::progress;
 
 /// How many objects of one kind travel at once. Jars are big enough to
 /// share the bandwidth between only a few.
@@ -18,15 +19,27 @@ fn at_once(kind: Kind) -> usize {
     }
 }
 
+/// What a transfer shows while it runs, such as `("Fetching", "files")`.
+pub(crate) type Label = (&'static str, &'static str);
+
 /// Runs `work` on every item, several at once, and returns the results in
 /// the order of `items`. After an error no other item starts: those that
 /// never did are `None`.
 pub(crate) fn transfer<T: Sync, R: Send, E: Send>(
     kind: Kind,
+    (verb, subject): Label,
     items: &[T],
     work: impl Fn(&T) -> Result<R, E> + Sync,
 ) -> Vec<Option<Result<R, E>>> {
-    run(at_once(kind), items, work)
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let task = progress::task(verb, subject, Some(items.len()));
+    run(at_once(kind), items, |item| {
+        let result = work(item);
+        task.add(1);
+        result
+    })
 }
 
 fn run<T: Sync, R: Send, E: Send>(
@@ -74,7 +87,7 @@ pub(crate) fn obtain_pins<'a>(
         }
     }
     let unique: Vec<_> = unique.into_values().collect();
-    collect(Kind::Jar, &unique, |pin| {
+    collect(Kind::Jar, ("Fetching", "jars"), &unique, |pin| {
         (pin.sha256.clone(), obtain(sources, pin))
     })
 }
@@ -86,17 +99,18 @@ pub(crate) fn obtain_files<'a>(
 ) -> BTreeMap<Sha256, Obtained> {
     let unique: BTreeSet<_> = hashes.into_iter().collect();
     let unique: Vec<_> = unique.into_iter().collect();
-    collect(Kind::File, &unique, |hash| {
+    collect(Kind::File, ("Fetching", "files"), &unique, |hash| {
         ((*hash).clone(), obtain_file(sources, hash))
     })
 }
 
 fn collect<T: Sync>(
     kind: Kind,
+    label: Label,
     items: &[T],
     get: impl Fn(&T) -> (Sha256, Obtained) + Sync,
 ) -> BTreeMap<Sha256, Obtained> {
-    transfer(kind, items, |item| Ok::<_, Infallible>(get(item)))
+    transfer(kind, label, items, |item| Ok::<_, Infallible>(get(item)))
         .into_iter()
         .flatten()
         .flatten()

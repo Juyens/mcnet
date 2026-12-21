@@ -240,7 +240,9 @@ fn run(root: &Path, step: &Step) -> Result<(), Error> {
         Action::Copy(from) => replace(&target, |temp| std::fs::copy(from, temp).map(drop))
             .map_err(|error| with_source(error, from)),
         Action::CopyTree { from, files } => {
+            let copying = crate::progress::task("Copying", step.rel.as_str(), Some(files.len()));
             for file in files {
+                copying.add(1);
                 let source = to_os_path(from, file);
                 replace(&to_os_path(&target, file), |temp| {
                     std::fs::copy(&source, temp).map(drop)

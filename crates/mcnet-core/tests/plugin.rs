@@ -24,11 +24,14 @@ fn fixture() -> Fixture {
         &fixture.network,
         &server::AddRequest {
             name: "survival".parse().unwrap(),
-            runtime: vec![runtime],
+            runtime: vec![JarSource::File(runtime)],
             minecraft: Some("26.3".parse().unwrap()),
+            proxy: false,
+            loader: None,
             from: None,
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     fixture
@@ -309,6 +312,8 @@ impl Resolver for Fake {
             file_name: "LuckPerms-Bukkit-5.5.96.jar".to_owned(),
             bytes: plugin_jar("LuckPerms", "5.5.96"),
             url: Some(fake_url()),
+            version: None,
+            loader: None,
         })
     }
 

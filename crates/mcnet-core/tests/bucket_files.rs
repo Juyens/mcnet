@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use mcnet_core::env::Values;
@@ -11,9 +12,10 @@ use mcnet_core::model::{Pin, Sha256};
 use mcnet_core::ops::bucket::{FetchRequest, PruneRequest, UploadRequest, fetch, prune, upload};
 use mcnet_core::ops::deploy::{Checkout, DeployRequest, deploy};
 use mcnet_core::ops::run::{RunRequest, run};
-use mcnet_core::ops::validate::{ValidateRequest, validate};
+use mcnet_core::ops::validate::{Places, ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer, plugin, rules, server};
 use mcnet_core::report::{Code, Level, Report};
+use mcnet_core::resolve::{JarSource, Resolvers};
 use mcnet_core::source::{Kind, MemoryStore, Object, Source, SourceError, Store};
 
 use common::{Fixture, items, plugin_jar, write};
@@ -429,18 +431,18 @@ fn unreadable_rules_never_empty_the_record() {
     assert_eq!(author.read(RECORD), record);
 }
 
-fn check(fixture: &Fixture, store: Option<&dyn Store>) -> Report {
+fn check(fixture: &Fixture) -> Report {
     let request = ValidateRequest {
         server: None,
-        bucket: store.is_some(),
+        topics: BTreeSet::new(),
     };
-    validate(&fixture.network, &request, store).unwrap()
+    validate(&fixture.network, &request, Places::default()).unwrap()
 }
 
 #[test]
 fn validate_tells_what_to_do_with_each_file() {
     let (author, other, store) = shared();
-    let count = |fixture: &Fixture, level, code| items(&check(fixture, None), level, code).len();
+    let count = |fixture: &Fixture, level, code| items(&check(fixture), level, code).len();
     for code in [
         Code::NotUploaded,
         Code::FileOutdated,
@@ -460,13 +462,6 @@ fn validate_tells_what_to_do_with_each_file() {
     assert_eq!(count(&other, Level::Warning, Code::FileConflict), 1);
     remove(&other, DEMON);
     assert_eq!(count(&other, Level::Info, Code::FileMissing), 1);
-
-    let report = check(&author, Some(&store));
-    assert_eq!(items(&report, Level::Error, Code::FileNotInBucket).len(), 0);
-    store.delete(Kind::File, &sha256(b"demon 2")).unwrap();
-    let report = check(&author, Some(&store));
-    let absent = items(&report, Level::Error, Code::FileNotInBucket);
-    assert_eq!(absent[0].path.as_deref(), Some(DEMON));
 
     author.write(RECORD, r#"{ "bucketVersion": 1 }"#);
     assert_eq!(count(&author, Level::Error, Code::InvalidFile), 1);
@@ -567,11 +562,15 @@ fn a_copied_server_fetches_the_files_from_this_machine() {
         &author.network,
         &server::AddRequest {
             name: "events".parse().unwrap(),
-            runtime: vec![runtime],
-            minecraft: None,
+            runtime: vec![JarSource::File(runtime)],
+            // The server of `machine` says no version.
+            minecraft: Some("26.3".parse().unwrap()),
+            proxy: false,
+            loader: None,
             from: Some("survival".parse().unwrap()),
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     assert_eq!(

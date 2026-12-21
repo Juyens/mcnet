@@ -9,13 +9,13 @@ Usage: mcnet[EXE] [OPTIONS] <COMMAND>
 
 Commands:
   init      Create the folders and files of a new network
-  server    Add, import or remove servers
+  server    List, add, import or remove servers
   plugin    Add, update or remove the plugins of a server
   rules     Regenerate or explain the rules of a server
   run       Start a server with its secrets filled in from the .env
   upload    Upload the pinned jars and bucket files the bucket does not have
   fetch     Put in place the jars and bucket files that are missing or out of date
-  bucket    List, check or clean up the bucket
+  bucket    See, list or clean up the bucket
   deploy    Build servers for production from a network folder or a Git url
   validate  Check the network without changing it
   upgrade   Replace this mcnet with the latest release

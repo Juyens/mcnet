@@ -7,8 +7,12 @@
     "$schema": {
       "$ref": "#/$defs/Text"
     },
+    "loader": {
+      "description": "Software that loads the plugins, with the name Modrinth gives it, such as paper or velocity.",
+      "$ref": "#/$defs/Text"
+    },
     "minecraft": {
-      "description": "Minecraft version the server runs. Leave it out for a proxy, which serves several.",
+      "description": "Minecraft version the server runs. A proxy has none.",
       "$ref": "#/$defs/Text"
     },
     "name": {
@@ -20,6 +24,10 @@
       "items": {
         "$ref": "#/$defs/Plugin"
       }
+    },
+    "proxy": {
+      "description": "Whether it is a proxy, such as Velocity, that connects players to other servers.",
+      "type": "boolean"
     },
     "runtime": {
       "description": "Pinned files the server needs to start that are not plugins. Can be empty.",

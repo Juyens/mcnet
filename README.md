@@ -35,7 +35,8 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | Command | What it does |
 |---|---|
 | `init [folder]` | Creates the folders and files of a new network. |
-| `server add <name>` | Creates a server with its runtime pinned and empty rules. |
+| `server list` | Lists the servers with their version, loader and number of plugins. |
+| `server add <name>` | Creates a server, or a proxy with `--proxy`. `--runtime papermc:paper` downloads its jar. |
 | `server import <folder>` | Copies an existing server folder in and pins its jars. |
 | `server remove <name>` | Deletes a server and its manifests, after confirmation. |
 | `plugin add <jar>` | Pins a plugin jar, from a file or Modrinth, with an empty manifest. |
@@ -47,10 +48,10 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `upload` | Uploads the pinned jars and the files of `bucket` rules; with `--private-only`, leaves out jars with a url. |
 | `fetch` | Puts in place the pinned files and bucket files that are missing or out of date. |
 | `bucket list [folder]` | Shows what the bucket holds, with each folder of files in one line. |
-| `bucket check [--write]` | Checks access to the bucket. |
+| `bucket status` | Shows the bucket, whether it can be read, written and cleaned up, and what the network does not use. |
 | `bucket prune` | Deletes from the bucket what no server uses, after confirmation. |
 | `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
-| `validate` | Checks the network without changing it. |
+| `validate` | Checks the network without changing it: rules, sources of jars, jars and Git. |
 | `upgrade` | Replaces mcnet itself with the latest release. |
 | `version` | Shows the version and build information. |
 

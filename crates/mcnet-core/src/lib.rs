@@ -17,6 +17,7 @@ pub mod network;
 pub mod ops;
 pub mod pattern;
 pub mod plan;
+pub mod progress;
 pub mod report;
 pub mod resolve;
 pub mod schema;

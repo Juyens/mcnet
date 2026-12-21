@@ -1,7 +1,10 @@
-//! `mcnet server add`, `server import` and `server remove`.
+//! `mcnet server list`, `server add`, `server import` and `server remove`.
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
+use super::plugin::resolve;
 use super::{Answer, Confirm, Prompt, format_size, plural};
 use crate::Error;
 use crate::gitignore;
@@ -10,17 +13,70 @@ use crate::model::{
     FormatError, JarPath, Manifest, Pin, Plugin, PluginName, RelPath, Server, ServerName, Text,
 };
 use crate::network::{
-    Network, Owner, Rules, Source, WalkedFile, is_jar, is_reserved, layout, walk,
+    Network, Owner, Rules, SERVERS, Source, WalkedFile, describe, is_jar, is_reserved, layout, walk,
 };
 use crate::plan::Plan;
 use crate::report::{Code, Item, Report};
+use crate::resolve::{JarSource, Options, ResolveContext, Resolvers};
+
+/// A server of `server list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    pub name: ServerName,
+    pub minecraft: Option<Text>,
+    pub proxy: bool,
+    pub loader: Option<Text>,
+    /// How many plugins it pins.
+    pub plugins: usize,
+}
+
+/// Lists the servers of the network. One that cannot be read is an error
+/// item, and the others are still listed.
+pub fn list(network: &Network) -> Result<(Report, Vec<Summary>), Error> {
+    let mut report = Report::new("server list");
+    let mut servers = Vec::new();
+    for folder in network.server_folders()? {
+        let loaded = folder
+            .parse::<ServerName>()
+            .map_err(|error| Error::invalid(error.to_string(), "rename the folder"))
+            .and_then(|name| network.load_server(&name));
+        match loaded {
+            Ok(server) => servers.push(Summary {
+                name: server.name().clone(),
+                minecraft: server.minecraft().cloned(),
+                proxy: server.is_proxy(),
+                loader: server.loader().cloned(),
+                plugins: server.plugins().len(),
+            }),
+            Err(error) => {
+                let item = Item::error(Code::InvalidFile, describe(&error, network.root()))
+                    .path(format!("{SERVERS}/{folder}/"));
+                report.push(match error.help() {
+                    Some(help) => item.help(help),
+                    None => item,
+                });
+            }
+        }
+    }
+    report
+        .set_data(&serde_json::json!({ "servers": servers }))
+        .expect("servers always serialize");
+    Ok((report, servers))
+}
 
 #[derive(Debug, Clone)]
 pub struct AddRequest {
     pub name: ServerName,
-    /// Files the server needs to start, such as the server jar.
-    pub runtime: Vec<PathBuf>,
+    /// Files the server needs to start, such as the server jar: a path, or
+    /// `scheme:spec` for a resolver.
+    pub runtime: Vec<JarSource>,
+    /// Can only be left out for a proxy, or when `from` has one.
     pub minecraft: Option<Text>,
+    /// Whether to create a proxy instead of a Minecraft server.
+    pub proxy: bool,
+    /// When missing, the one a resolver gives with the runtime, or else that
+    /// of `from`.
+    pub loader: Option<Text>,
     /// A server to copy, except its `ignore` files and its runtime.
     pub from: Option<ServerName>,
     pub dry_run: bool,
@@ -30,36 +86,71 @@ pub struct AddRequest {
 /// the runtime files, an empty `server.rules.json` and the `.gitignore`.
 /// With `from`, the other server's plugins, manifests and `git` files come
 /// along.
-pub fn add(network: &Network, request: &AddRequest) -> Result<Report, Error> {
+pub fn add(
+    network: &Network,
+    request: &AddRequest,
+    resolvers: &Resolvers,
+) -> Result<Report, Error> {
     let name = &request.name;
     ensure_new(network, name)?;
+    let other = request
+        .from
+        .as_ref()
+        .map(|from| network.load_server(from))
+        .transpose()?;
+    let platform = Platform::of(request, other.as_ref())?;
     let files = layout::files_dir(name);
     let mut plan = Plan::new(network.root());
 
     let mut runtime = Vec::new();
-    for file in &request.runtime {
-        let pin = pin_file(file, file_name(file)?)?;
-        plan.copy(file, format!("{files}/{}", pin.path))?;
+    let mut resolved_loader = None;
+    for source in &request.runtime {
+        let pin = match source {
+            JarSource::File(file) => {
+                let pin = pin_file(file, file_name(file)?)?;
+                plan.copy(file, format!("{files}/{}", pin.path))?;
+                pin
+            }
+            JarSource::Resolve { scheme, spec } => {
+                let context = ResolveContext {
+                    minecraft: platform.minecraft.clone(),
+                    loader: None,
+                };
+                let jar = resolve(scheme, spec, &Options::new(), &context, resolvers)?;
+                resolved_loader = resolved_loader.or(jar.loader);
+                let pin = Pin {
+                    path: file_name(Path::new(&jar.file_name))?,
+                    version: jar.version,
+                    sha256: sha256(&jar.bytes),
+                    url: jar.url,
+                };
+                let rel = format!("{files}/{}", pin.path);
+                plan.copy_bytes(rel.clone(), jar.bytes, format!("{rel} from {source}"))?;
+                pin
+            }
+        };
         runtime.push(pin);
     }
 
-    let mut minecraft = request.minecraft.clone();
     let mut plugins = Vec::new();
     let mut sources = Vec::new();
     let mut warnings = Vec::new();
-    if let Some(from) = &request.from {
-        let other = network.load_server(from)?;
-        sources = copy_from(network, &mut plan, name, &other, &mut warnings)?;
+    if let Some(other) = &other {
+        sources = copy_from(network, &mut plan, name, other, &mut warnings)?;
         plugins = other.plugins().to_vec();
-        if minecraft.is_none() {
-            minecraft = other.minecraft().cloned();
-        }
     } else {
         sources.push(write_empty_manifest(&mut plan, name, Owner::Server)?);
     }
 
-    let server = Server::new(name.clone(), minecraft, runtime, plugins)
-        .map_err(|error| invalid_server(&error))?;
+    let loader = request
+        .loader
+        .clone()
+        .or(resolved_loader)
+        .or_else(|| other.as_ref()?.loader().cloned());
+    let server = Server::new(name.clone(), platform.minecraft, runtime, plugins)
+        .and_then(|server| server.with_proxy(platform.proxy))
+        .map_err(|error| invalid_server(&error))?
+        .with_loader(loader);
     note_pins(&mut plan, &server);
     plan.write(layout::server_file(name), server.to_json())?;
     plan.write(
@@ -73,6 +164,40 @@ pub fn add(network: &Network, request: &AddRequest) -> Result<Report, Error> {
         report.push(warning);
     }
     Ok(report)
+}
+
+/// What a new server is: one with a Minecraft version, or a proxy.
+struct Platform {
+    minecraft: Option<Text>,
+    proxy: bool,
+}
+
+impl Platform {
+    /// What the request says, or else what `other`, the server it copies, is.
+    fn of(request: &AddRequest, other: Option<&Server>) -> Result<Self, Error> {
+        let (minecraft, proxy) = match (&request.minecraft, request.proxy, other) {
+            (Some(_), true, _) => {
+                return Err(Error::invalid(
+                    "a proxy has no Minecraft version",
+                    "pass --proxy or --minecraft, not both",
+                ));
+            }
+            (None, false, Some(other)) => (other.minecraft().cloned(), other.is_proxy()),
+            (minecraft, proxy, _) => (minecraft.clone(), proxy),
+        };
+        if minecraft.is_none() && !proxy {
+            return Err(Error::invalid(
+                match other {
+                    Some(other) => {
+                        format!("server {} does not say its Minecraft version", other.name())
+                    }
+                    None => "the Minecraft version is missing".to_owned(),
+                },
+                "pass --minecraft <version>, such as --minecraft 26.3, or --proxy for a proxy",
+            ));
+        }
+        Ok(Self { minecraft, proxy })
+    }
 }
 
 /// Plans the copy of `other`'s `git` files, pinned plugin jars and
@@ -165,6 +290,8 @@ pub struct ImportRequest {
     /// The server name; the folder name when missing.
     pub name: Option<ServerName>,
     pub minecraft: Option<Text>,
+    pub proxy: bool,
+    pub loader: Option<Text>,
     pub dry_run: bool,
 }
 
@@ -214,7 +341,9 @@ pub fn import(network: &Network, request: &ImportRequest) -> Result<Report, Erro
     let plugins = identify_plugins(&folder, &copied)?;
 
     let server = Server::new(name.clone(), request.minecraft.clone(), runtime, plugins)
-        .map_err(|error| invalid_server(&error))?;
+        .and_then(|server| server.with_proxy(request.proxy))
+        .map_err(|error| invalid_server(&error))?
+        .with_loader(request.loader.clone());
     let files = layout::files_dir(&name);
     let mut plan = Plan::new(network.root());
     let size: u64 = copied.iter().map(|file| file.size).sum();

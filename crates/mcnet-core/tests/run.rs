@@ -9,6 +9,7 @@ use mcnet_core::env::Values;
 use mcnet_core::ops::run::{Launch, RunRequest, run};
 use mcnet_core::ops::{rules, server};
 use mcnet_core::report::{Code, Level};
+use mcnet_core::resolve::{JarSource, Resolvers};
 
 use common::{Fixture, hold_lock, items, write};
 
@@ -27,11 +28,14 @@ fn fixture() -> Fixture {
         &fixture.network,
         &server::AddRequest {
             name: "survival".parse().unwrap(),
-            runtime: vec![runtime],
-            minecraft: None,
+            runtime: vec![JarSource::File(runtime)],
+            minecraft: Some("26.3".parse().unwrap()),
+            proxy: false,
+            loader: None,
             from: None,
             dry_run: false,
         },
+        &Resolvers::new(),
     )
     .unwrap();
     fixture.write(

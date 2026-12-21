@@ -67,7 +67,8 @@ fn a_server_goes_through_init_add_sync_validate_and_remove() {
     assert_eq!((code, stdout.as_str()), (0, ""));
     let (code, stdout) = mcnet(&root, &["validate"]);
     assert_eq!(code, 0, "{stdout}");
-    assert!(stdout.starts_with("validation passed"), "{stdout}");
+    assert!(stdout.starts_with("Rules    "), "{stdout}");
+    assert!(stdout.contains("\nJars     ok"), "{stdout}");
 
     // Without a terminal and without --yes nothing is deleted.
     assert_eq!(mcnet(&root, &["server", "remove", "lobby"]).0, 1);
@@ -101,7 +102,15 @@ fn a_plugin_goes_through_add_update_and_remove() {
     assert_eq!(
         mcnet(
             &root,
-            &["server", "add", "lobby", "--runtime", &path("paper.jar")]
+            &[
+                "server",
+                "add",
+                "lobby",
+                "--minecraft",
+                "26.3",
+                "--runtime",
+                &path("paper.jar")
+            ]
         )
         .0,
         0
@@ -193,7 +202,15 @@ fn a_plugin_comes_from_modrinth_and_keeps_its_url() {
     let local = temp.path().join("LP-1.jar");
     let local = local.to_str().unwrap();
     for server in ["lobby", "survival"] {
-        let args = ["server", "add", server, "--runtime", runtime];
+        let args = [
+            "server",
+            "add",
+            server,
+            "--minecraft",
+            "26.3",
+            "--runtime",
+            runtime,
+        ];
         assert_eq!(mcnet(&root, &args).0, 0);
     }
     let url = format!("{}/files/LP-1.jar", stub.url);
@@ -262,6 +279,8 @@ fn run_fills_in_secrets_and_passes_the_exit_code_through() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -348,6 +367,8 @@ fn jars_go_to_the_bucket_and_come_back() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -358,7 +379,7 @@ fn jars_go_to_the_bucket_and_come_back() {
     for command in [
         &["upload"][..],
         &["bucket", "list"],
-        &["bucket", "check"],
+        &["bucket", "status"],
         &["bucket", "prune"],
     ] {
         let (code, _, stderr) = mcnet_all(&root, command);
@@ -374,9 +395,16 @@ fn jars_go_to_the_bucket_and_come_back() {
         env.push('\n');
     }
     std::fs::write(root.join(".env"), env).unwrap();
-    let (code, stdout, stderr) = mcnet_all(&root, &["bucket", "check", "--write"]);
+    let (code, stdout, stderr) = mcnet_all(&root, &["bucket", "status"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout, "bucket my-jars: read, write and delete access ok\n");
+    for line in [
+        "Bucket    my-jars\n",
+        "Read      ok\n",
+        "Write     ok\n",
+        "Delete    ok\n",
+    ] {
+        assert!(stdout.contains(line), "{stdout}");
+    }
 
     let (code, _, stderr) = mcnet_all(&root, &["upload"]);
     assert_eq!(code, 0, "{stderr}");
@@ -386,9 +414,8 @@ fn jars_go_to_the_bucket_and_come_back() {
     );
     assert!(!stderr.contains(stub::SECRET_KEY));
     assert_eq!(mcnet(&root, &["upload"]).1, "nothing to upload\n");
-    let (code, _, stderr) = mcnet_all(&root, &["validate", "--bucket"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(!stderr.contains("jar-no-url"), "{stderr}");
+    let (code, stdout, stderr) = mcnet_all(&root, &["validate", "--sources"]);
+    assert_eq!((code, stdout.as_str()), (0, "Sources  ok\n"), "{stderr}");
 
     std::fs::remove_file(&jar).unwrap();
     let (code, _, stderr) = mcnet_all(&root, &["fetch"]);
@@ -452,6 +479,8 @@ fn bucket_files_travel_between_clones() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -505,7 +534,7 @@ fn bucket_files_travel_between_clones() {
     );
     assert_eq!(mcnet(&clone, &["upload"]).1, "nothing to upload\n");
     assert_eq!(git(&clone, &["status", "--short"]), "");
-    let (code, _, stderr) = mcnet_all(&clone, &["validate", "--bucket"]);
+    let (code, _, stderr) = mcnet_all(&clone, &["validate"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         mcnet(&clone, &["bucket", "prune", "--yes"]).1,
@@ -524,6 +553,8 @@ fn deploy_builds_a_server_with_production_values() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];

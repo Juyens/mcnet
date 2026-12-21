@@ -1,9 +1,11 @@
 //! Command line arguments.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mcnet_core::model::{PluginName, ServerName, Text};
+use mcnet_core::report::Topic;
 
 /// Describe a Minecraft server network in Git and deploy it
 #[derive(Debug, Parser)]
@@ -66,7 +68,7 @@ pub enum Command {
         /// The folder of the network [default: the current folder]
         folder: Option<PathBuf>,
     },
-    /// Add, import or remove servers
+    /// List, add, import or remove servers
     #[command(subcommand)]
     Server(ServerCommand),
     /// Add, update or remove the plugins of a server
@@ -100,7 +102,7 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// List, check or clean up the bucket
+    /// See, list or clean up the bucket
     #[command(subcommand)]
     Bucket(BucketCommand),
     /// Build servers for production from a network folder or a Git url
@@ -122,12 +124,14 @@ pub enum Command {
         overwrite: bool,
     },
     /// Check the network without changing it
+    ///
+    /// Shows a summary. The options below show the details of one question,
+    /// and can be combined; --verbose shows every detail.
     Validate {
         #[command(flatten)]
         servers: ServerSelection,
-        /// Require every pinned jar and bucket file to be in the bucket
-        #[arg(long)]
-        bucket: bool,
+        #[command(flatten)]
+        topics: TopicSelection,
     },
     /// Replace this mcnet with the latest release
     Upgrade,
@@ -137,26 +141,42 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum ServerCommand {
+    /// List the servers with their version, loader and number of plugins
+    List,
     /// Create a server with its runtime pinned and empty rules
+    #[command(
+        override_usage = "mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]\n       mcnet server add <NAME> --proxy --runtime <FILE> [OPTIONS]",
+        after_help = "Examples:\n  mcnet server add lobby --minecraft 26.3 --runtime papermc:paper\n  mcnet server add lobby --minecraft 26.3 --runtime server.jar --loader paper\n  mcnet server add proxy --proxy --runtime papermc:velocity"
+    )]
     Add {
         /// The server name
         name: ServerName,
-        /// Files the server needs to start, such as the server jar
-        #[arg(long, value_name = "FILE", required = true, num_args = 1..)]
-        runtime: Vec<PathBuf>,
-        /// The Minecraft version the server runs
-        #[arg(long, value_name = "VERSION")]
+        /// The Minecraft version the server runs; with --from, that of the
+        /// other server by default
+        #[arg(long, value_name = "VERSION", required_unless_present_any = ["proxy", "from"])]
         minecraft: Option<Text>,
+        /// Create a proxy, such as Velocity, which has no Minecraft version
+        #[arg(long, conflicts_with = "minecraft")]
+        proxy: bool,
+        /// A file the server needs to start, such as the server jar, or
+        /// papermc:<project>[@<version>] to download it; repeat it for more
+        #[arg(long, value_name = "FILE", required = true)]
+        runtime: Vec<String>,
+        /// The software that loads the plugins, such as paper or velocity
+        /// [default: the project of papermc:]
+        #[arg(long, value_name = "LOADER")]
+        loader: Option<Text>,
         /// Copy another server's plugins, manifests and git files
         #[arg(long, value_name = "SERVER")]
         from: Option<ServerName>,
     },
     /// Adopt an existing server folder
+    #[command(override_usage = "mcnet server import <FOLDER> --runtime <FILE> [OPTIONS]")]
     Import {
         /// The folder of the server
         folder: PathBuf,
-        /// Files in the folder the server needs to start
-        #[arg(long, value_name = "FILE", required = true, num_args = 1..)]
+        /// A file in the folder the server needs to start; repeat it for more
+        #[arg(long, value_name = "FILE", required = true)]
         runtime: Vec<PathBuf>,
         /// The server name [default: the folder name]
         #[arg(long)]
@@ -164,6 +184,12 @@ pub enum ServerCommand {
         /// The Minecraft version the server runs
         #[arg(long, value_name = "VERSION")]
         minecraft: Option<Text>,
+        /// Import it as a proxy, which has no Minecraft version
+        #[arg(long, conflicts_with = "minecraft")]
+        proxy: bool,
+        /// The software that loads the plugins, such as paper or velocity
+        #[arg(long, value_name = "LOADER")]
+        loader: Option<Text>,
     },
     /// Delete a server and its manifests, data included
     Remove {
@@ -216,7 +242,8 @@ pub struct PluginJar {
     /// The plugin version, for a jar whose descriptor has none
     #[arg(long, value_name = "VERSION")]
     pub version: Option<Text>,
-    /// The loader of a modrinth: source, such as paper or velocity
+    /// The loader of a modrinth: source, such as paper or velocity [default:
+    /// the server's]
     #[arg(long, value_name = "LOADER")]
     pub loader: Option<String>,
 }
@@ -249,12 +276,11 @@ pub enum BucketCommand {
         #[command(flatten)]
         servers: ServerSelection,
     },
-    /// Check access to the bucket
-    Check {
-        /// Also upload, download and delete a test object
-        #[arg(long)]
-        write: bool,
-    },
+    /// Show the bucket, whether it can be read, written and cleaned up, and
+    /// what it holds
+    ///
+    /// Stores and deletes a small test object, unless --dry-run.
+    Status,
     /// Delete from the bucket what no server uses
     Prune {
         /// Keep what was uploaded more recently than this
@@ -282,15 +308,45 @@ pub struct RunArgs {
     pub command: Vec<String>,
 }
 
-/// `--server <name>` or `--all`; every server when neither is given.
+/// `--server <name>`, or every server without it.
 #[derive(Debug, Args)]
 pub struct ServerSelection {
-    /// Only this server
-    #[arg(long, value_name = "NAME", conflicts_with = "all")]
+    /// Only this server [default: every server]
+    #[arg(long, value_name = "NAME")]
     pub server: Option<ServerName>,
-    /// Every server, the default
+}
+
+/// The questions of `validate`. Each flag is a separate switch.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Args)]
+pub struct TopicSelection {
+    /// Does every file have a rule?
     #[arg(long)]
-    pub all: bool,
+    pub rules: bool,
+    /// Can other machines get every jar? Checks the urls and the bucket
+    #[arg(long)]
+    pub sources: bool,
+    /// Are the jars in plugins/ the ones in server.json?
+    #[arg(long)]
+    pub jars: bool,
+    /// Is it safe to commit? Looks for secrets and files left out
+    #[arg(long)]
+    pub git: bool,
+}
+
+impl TopicSelection {
+    /// The chosen questions; none when no flag was given.
+    pub fn chosen(&self) -> BTreeSet<Topic> {
+        [
+            (self.rules, Topic::Rules),
+            (self.sources, Topic::Sources),
+            (self.jars, Topic::Jars),
+            (self.git, Topic::Git),
+        ]
+        .into_iter()
+        .filter_map(|(chosen, topic)| chosen.then_some(topic))
+        .collect()
+    }
 }
 
 impl Command {
@@ -298,6 +354,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::Init { .. } => "init",
+            Command::Server(ServerCommand::List) => "server list",
             Command::Server(ServerCommand::Add { .. }) => "server add",
             Command::Server(ServerCommand::Import { .. }) => "server import",
             Command::Server(ServerCommand::Remove { .. }) => "server remove",
@@ -310,7 +367,7 @@ impl Command {
             Command::Upload { .. } => "upload",
             Command::Fetch { .. } => "fetch",
             Command::Bucket(BucketCommand::List { .. }) => "bucket list",
-            Command::Bucket(BucketCommand::Check { .. }) => "bucket check",
+            Command::Bucket(BucketCommand::Status) => "bucket status",
             Command::Bucket(BucketCommand::Prune { .. }) => "bucket prune",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
@@ -359,23 +416,57 @@ mod tests {
     #[test]
     fn values_are_parsed_at_the_edge() {
         assert!(App::try_parse_from(["mcnet", "server", "remove", "Bad Name"]).is_err());
-        assert!(App::try_parse_from(["mcnet", "server", "add", "hub"]).is_err());
-        let app = App::try_parse_from([
-            "mcnet",
-            "server",
-            "add",
+        let add = |arguments: &[&str]| {
+            App::try_parse_from(["mcnet", "server", "add"].iter().chain(arguments))
+        };
+        assert!(add(&["hub"]).is_err());
+        assert!(add(&["hub", "--runtime", "a.jar"]).is_err());
+        assert!(add(&["hub", "--runtime", "a.jar", "--from", "lobby"]).is_ok());
+        assert!(add(&["hub", "--runtime", "a.jar", "--proxy"]).is_ok());
+        let both = [
             "hub",
             "--runtime",
             "a.jar",
-            "b.jar",
+            "--proxy",
             "--minecraft",
             "26.3",
+        ];
+        assert!(add(&both).is_err());
+        // The name can also go last.
+        let app = add(&[
+            "--minecraft",
+            "26.3",
+            "--runtime",
+            "a.jar",
+            "--runtime",
+            "b.jar",
+            "hub",
         ])
         .unwrap();
-        let Command::Server(ServerCommand::Add { runtime, .. }) = app.command else {
+        let Command::Server(ServerCommand::Add { name, runtime, .. }) = app.command else {
             panic!("expected server add");
         };
+        assert_eq!(name.as_str(), "hub");
         assert_eq!(runtime.len(), 2);
-        assert!(App::try_parse_from(["mcnet", "validate", "--server", "a", "--all"]).is_err());
+    }
+
+    #[test]
+    fn the_questions_of_validate_can_be_combined() {
+        let chosen = |arguments: &[&str]| {
+            let app = App::try_parse_from(["mcnet", "validate"].iter().chain(arguments)).unwrap();
+            let Command::Validate { topics, .. } = app.command else {
+                panic!("not validate");
+            };
+            topics.chosen().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(&[]), []);
+        assert_eq!(
+            chosen(&["--jars", "--server", "a", "--rules"]),
+            [Topic::Rules, Topic::Jars]
+        );
+        assert_eq!(
+            chosen(&["--sources", "--git"]),
+            [Topic::Sources, Topic::Git]
+        );
     }
 }

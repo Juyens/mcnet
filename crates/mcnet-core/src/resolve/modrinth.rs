@@ -144,11 +144,9 @@ impl ModrinthResolver {
             .get(&file.url)
             .call()
             .map_err(|error| fail(format!("cannot download {}: {error}", file.url), None))?;
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_JAR)
-            .read_to_vec()
+        let length = response.body().content_length();
+        let reader = response.body_mut().with_config().limit(MAX_JAR).reader();
+        let bytes = crate::progress::download(&file.filename, reader, length, MAX_JAR)
             .map_err(|error| fail(format!("cannot download {}: {error}", file.url), None))?;
         if !sha512(&bytes).eq_ignore_ascii_case(&file.hashes.sha512) {
             return Err(fail(
@@ -185,14 +183,18 @@ impl Resolver for ModrinthResolver {
                 Some("write it as modrinth:<project>@<version>".to_owned()),
             ));
         }
-        let Some(loader) = options.get(LOADER) else {
+        let own = context.loader.as_ref().map(crate::model::Text::as_str);
+        let Some(loader) = options.get(LOADER).map(String::as_str).or(own) else {
             return Err(fail(
                 "needs --loader",
-                Some("pass the server's loader, such as --loader paper".to_owned()),
+                Some(
+                    "pass --loader, such as --loader paper, or set \"loader\" in the server.json"
+                        .to_owned(),
+                ),
             ));
         };
         let loaders = self.loaders()?;
-        if !loaders.iter().any(|known| &known.name == loader) {
+        if !loaders.iter().any(|known| known.name == loader) {
             return Err(unknown_loader(loader, &loaders));
         }
         let version = if let Some(wanted) = wanted {
@@ -219,6 +221,8 @@ impl Resolver for ModrinthResolver {
             file_name: file.filename.clone(),
             bytes,
             url: Some(url),
+            version: None,
+            loader: None,
         })
     }
 
@@ -360,7 +364,7 @@ fn unknown_loader(loader: &str, loaders: &[Loader]) -> ResolveError {
     )
 }
 
-fn fail(message: impl Into<String>, help: Option<String>) -> ResolveError {
+pub(super) fn fail(message: impl Into<String>, help: Option<String>) -> ResolveError {
     ResolveError {
         message: message.into(),
         help,
@@ -385,7 +389,7 @@ fn sha512(bytes: &[u8]) -> String {
 }
 
 /// A path segment, percent-encoded.
-fn segment(text: &str) -> String {
+pub(super) fn segment(text: &str) -> String {
     use std::fmt::Write as _;
     let mut encoded = String::new();
     for byte in text.bytes() {

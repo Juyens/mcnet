@@ -3,14 +3,13 @@ A small network, read only. Its server has no .gitignore yet.
 ```console
 $ mcnet validate
 ? 1
-warning[jar-no-url]: 1 pinned file has no url
-  --> servers/survival/server.json
-   = help: without a url they exist only on this machine: add a url, or keep them in a bucket
+error: validate failed: 1 error, 5 warnings
+Rules    2 warnings          mcnet validate --rules
+Sources  2 warnings          mcnet validate --sources
+Jars     ok
+Git      1 error, 1 warning  mcnet validate --git
 
-error[gitignore-stale]: the .gitignore does not match the rules
-  --> servers/survival/files/.gitignore
-   = help: run mcnet rules sync --server survival
-
+$ mcnet validate --rules --server survival
 warning[no-rule]: no rule covers this file
   --> servers/survival/files/eula.txt
    = help: add a rule to manifests/survival/server.rules.json
@@ -19,54 +18,20 @@ warning[no-rule]: 1 file has no rule
   --> servers/survival/files/plugins/LuckPerms/
    = help: add rules to manifests/survival/plugins/LuckPerms.json, or run with --verbose to list the files
 
-warning[env-example-missing]: SURVIVAL_RCON_PASSWORD is declared in manifests/survival/server.rules.json but missing
-  --> .env.example
-   = help: add SURVIVAL_RCON_PASSWORD= to .env.example
+Rules    2 warnings
 
-error: validate failed: 1 error, 4 warnings
-
-$ mcnet validate --verbose --color never
-? 1
+$ mcnet validate --jars --verbose --color never
 info[jar-missing]: the pinned file is not on this machine
   --> servers/survival/files/paper.jar
-   = help: put the pinned file there before running the server
+   = help: run mcnet fetch
 
 info[jar-missing]: the pinned file is not on this machine
   --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
-   = help: put the pinned file there before running the server
+   = help: run mcnet fetch
 
-warning[jar-no-url]: 1 pinned file has no url
-  --> servers/survival/server.json
-   = help: without a url they exist only on this machine: add a url, or keep them in a bucket
+Jars     ok
 
-info[jar-no-url]: no url
-  --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
-
-error[gitignore-stale]: the .gitignore does not match the rules
-  --> servers/survival/files/.gitignore
-   = help: run mcnet rules sync --server survival
-
-info[rule-unused]: rule logs/** matches no file yet
-  --> manifests/survival/server.rules.json (rule 2)
-
-warning[no-rule]: no rule covers this file
-  --> servers/survival/files/eula.txt
-   = help: add a rule to manifests/survival/server.rules.json
-
-warning[no-rule]: 1 file has no rule
-  --> servers/survival/files/plugins/LuckPerms/
-   = help: add rules to manifests/survival/plugins/LuckPerms.json, or run with --verbose to list the files
-
-info[no-rule]: no rule covers this file
-  --> servers/survival/files/plugins/LuckPerms/userdata/a.yml
-
-warning[env-example-missing]: SURVIVAL_RCON_PASSWORD is declared in manifests/survival/server.rules.json but missing
-  --> .env.example
-   = help: add SURVIVAL_RCON_PASSWORD= to .env.example
-
-error: validate failed: 1 error, 4 warnings
-
-$ mcnet validate --json
+$ mcnet validate --git --json
 ? 1
 {
   "command": "validate",
@@ -74,95 +39,30 @@ $ mcnet validate --json
   "dryRun": false,
   "items": [
     {
-      "level": "info",
-      "code": "jar-missing",
-      "server": "survival",
-      "path": "servers/survival/files/paper.jar",
-      "message": "the pinned file is not on this machine",
-      "help": "put the pinned file there before running the server"
-    },
-    {
-      "level": "info",
-      "code": "jar-missing",
-      "server": "survival",
-      "path": "servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar",
-      "message": "the pinned file is not on this machine",
-      "help": "put the pinned file there before running the server"
-    },
-    {
-      "level": "warning",
-      "code": "jar-no-url",
-      "server": "survival",
-      "path": "servers/survival/server.json",
-      "message": "1 pinned file has no url",
-      "help": "without a url they exist only on this machine: add a url, or keep them in a bucket"
-    },
-    {
-      "level": "info",
-      "code": "jar-no-url",
-      "server": "survival",
-      "path": "servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar",
-      "message": "no url"
-    },
-    {
       "level": "error",
       "code": "gitignore-stale",
+      "topic": "git",
       "server": "survival",
       "path": "servers/survival/files/.gitignore",
       "message": "the .gitignore does not match the rules",
       "help": "run mcnet rules sync --server survival"
     },
     {
-      "level": "info",
-      "code": "rule-unused",
-      "server": "survival",
-      "path": "manifests/survival/server.rules.json (rule 2)",
-      "message": "rule logs/** matches no file yet"
-    },
-    {
-      "level": "warning",
-      "code": "no-rule",
-      "server": "survival",
-      "path": "servers/survival/files/eula.txt",
-      "message": "no rule covers this file",
-      "help": "add a rule to manifests/survival/server.rules.json"
-    },
-    {
-      "level": "warning",
-      "code": "no-rule",
-      "server": "survival",
-      "path": "servers/survival/files/plugins/LuckPerms/",
-      "message": "1 file has no rule",
-      "help": "add rules to manifests/survival/plugins/LuckPerms.json, or run with --verbose to list the files"
-    },
-    {
-      "level": "info",
-      "code": "no-rule",
-      "server": "survival",
-      "path": "servers/survival/files/plugins/LuckPerms/userdata/a.yml",
-      "message": "no rule covers this file"
-    },
-    {
       "level": "warning",
       "code": "env-example-missing",
+      "topic": "git",
       "path": ".env.example",
       "message": "SURVIVAL_RCON_PASSWORD is declared in manifests/survival/server.rules.json but missing",
       "help": "add SURVIVAL_RCON_PASSWORD= to .env.example"
     }
   ],
   "data": {
-    "noRule": {
-      "survival": {
-        "eula.txt": [
-          "eula.txt"
-        ],
-        "plugins/LuckPerms/": [
-          "plugins/LuckPerms/userdata/a.yml"
-        ]
-      }
-    },
+    "noRule": {},
     "servers": [
       "survival"
+    ],
+    "topics": [
+      "git"
     ]
   }
 }
@@ -221,7 +121,7 @@ error: deleting server survival needs confirmation
 
 
 $ mcnet server remove survival --dry-run
-Would delete servers/survival/ (6 files, 666 B)
+Would delete servers/survival/ (6 files, 645 B)
 Would delete manifests/survival/ (2 files, 525 B)
     Finished 2 changes (dry run, nothing written)
 
@@ -246,7 +146,7 @@ error: removing plugin LuckPerms needs confirmation
 $ mcnet plugin add modrinth:luckperms --server survival --dry-run
 ? 1
 error: modrinth: needs --loader
-   = help: pass the server's loader, such as --loader paper
+   = help: pass --loader, such as --loader paper, or set "loader" in the server.json
 
 
 $ mcnet plugin add hangar:luckperms --server survival --dry-run
@@ -308,7 +208,7 @@ Usage: mcnet[EXE] run --server <NAME> -- <COMMAND>...
 
 For more information, try '--help'.
 
-$ mcnet bucket check
+$ mcnet bucket status
 ? failed
 error: no bucket is configured
    = help: set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env
@@ -332,12 +232,6 @@ error: there is no server hub
    = help: check the name; the servers are the folders in servers/
 
 
-$ mcnet validate --bucket
-? failed
-error: no bucket is configured
-   = help: set the MCNET_BUCKET_ variables in the .env, or leave out --bucket
-
-
 $ mcnet init --dry-run new-network
 Would create servers/.gitkeep
 Would create manifests/.gitkeep
@@ -353,6 +247,20 @@ $ mcnet --network missing validate
 error: [CWD]/missing is not inside a network
    = help: run mcnet init to create a network, or pass --network <folder>
 
+
+$ mcnet server list
+NAME      MINECRAFT  LOADER   PLUGINS
+survival  26.3       not set  1
+
+$ mcnet server add --runtime paper.jar lobby
+? 2
+error: the following required arguments were not provided:
+  --minecraft <VERSION>
+
+Usage: mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]
+       mcnet server add <NAME> --proxy --runtime <FILE> [OPTIONS]
+
+For more information, try '--help'.
 
 $ mcnet validate --server hub
 ? 1

@@ -4,6 +4,7 @@
 mod cli;
 mod commands;
 mod notice;
+mod progress;
 mod prompt;
 mod render;
 
@@ -18,6 +19,7 @@ use crate::notice::Notice;
 fn main() -> ExitCode {
     let app = App::parse();
     let options = render::Options::from(&app.global);
+    progress::start(&app.global, options);
     let notice = Notice::start(&app.command, &app.global);
     let output = commands::run(&app.command, &app.global)
         .unwrap_or_else(|error| Output::report(render::failure(app.command.name(), &error)));

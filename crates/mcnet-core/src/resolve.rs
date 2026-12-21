@@ -1,4 +1,4 @@
-//! Where a plugin jar comes from: a local file, or `scheme:spec` handed to
+//! Where a plugin or server jar comes from: a local file, or `scheme:spec` handed to
 //! a resolver.
 //!
 //! Operations know no concrete resolver: they split off the scheme, reject
@@ -6,11 +6,13 @@
 //! `url` is ever stored, so removing a resolver changes no format.
 
 mod modrinth;
+mod papermc;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use modrinth::ModrinthResolver;
+pub use papermc::PaperMcResolver;
 
 use crate::model::{Text, Url};
 
@@ -22,16 +24,22 @@ pub type Options = BTreeMap<String, String>;
 pub struct ResolveContext {
     /// The Minecraft version of the server, when it has one.
     pub minecraft: Option<Text>,
+    /// The loader of the server, for when no option names another.
+    pub loader: Option<Text>,
 }
 
 /// A downloaded jar.
 #[derive(Debug, Clone)]
 pub struct Resolved {
-    /// The file name to give the jar in `plugins/`.
+    /// The file name to give the jar.
     pub file_name: String,
     pub bytes: Vec<u8>,
     /// The public direct download of these bytes.
     pub url: Option<Url>,
+    /// The version, for a jar that does not say it itself.
+    pub version: Option<Text>,
+    /// The loader the jar is, for one that runs a server.
+    pub loader: Option<Text>,
 }
 
 /// A resolver that could not resolve.
@@ -101,7 +109,8 @@ impl std::fmt::Debug for Resolvers {
     }
 }
 
-/// The source argument of `plugin add` and `plugin update`.
+/// The source argument of `plugin add` and `plugin update`, and the runtime
+/// of `server add`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JarSource {
     File(PathBuf),
