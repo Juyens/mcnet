@@ -2,8 +2,8 @@
 //!
 //! The source is a network folder, used as is, or a Git url cloned into a
 //! temporary folder. Each server becomes `<to>/<server>/` with the files
-//! its rules send to `git`, its pinned jars obtained by hash and its
-//! secrets filled in with their real values. Nothing from `manifests/`
+//! its rules send to `git`, those of its `bucket.json` and its pinned jars,
+//! obtained by hash, and its secrets filled in with their real values. Nothing from `manifests/`
 //! and no `server.json` goes to production.
 //!
 //! Everything is checked before anything is written: the targets, every
@@ -24,11 +24,13 @@ use crate::jar::{read_descriptor, sha256};
 use crate::lock;
 use crate::model::{Destination, Secret, Server, ServerName, Sha256};
 use crate::network::{Network, check_path, is_jar, is_reserved, layout, to_os_path, walk};
+use crate::ops::bucket::cannot_get_file;
 use crate::ops::plural;
 use crate::ops::run::fill;
+use crate::ops::stored::{State, StoredFiles};
 use crate::plan::write_file;
 use crate::report::{Code, Item, Report};
-use crate::source::{LocalSource, Source, obtain};
+use crate::source::{LocalSource, Source, obtain, obtain_file};
 
 /// The folder of plugin jars, in a server folder.
 const PLUGINS: &str = "plugins";
@@ -313,6 +315,8 @@ struct Planned {
     over: bool,
     /// Relative to the server folder.
     files: Vec<(String, Content)>,
+    /// The bucket files to write, relative to the server folder.
+    stored: Vec<(String, Sha256)>,
     /// The pinned jars to write, relative to the server folder.
     jars: Vec<(String, Sha256)>,
     /// Jars to move aside: from, to and why, relative to the server folder.
@@ -366,6 +370,7 @@ pub fn deploy(
             target,
             over,
             files: Vec::new(),
+            stored: Vec::new(),
             jars: Vec::new(),
             moves: Vec::new(),
             secrets: 0,
@@ -398,7 +403,10 @@ pub fn deploy(
     for (server, rules) in planned.iter_mut().zip(&all_rules) {
         plan_files(network, server, rules, &values)?;
     }
-    let Some(jars) = plan_jars(network, &mut planned, remote, &mut report)? else {
+    // Both report everything they miss before the deploy stops.
+    let jars = plan_jars(network, &mut planned, remote, &mut report)?;
+    let stored = plan_stored(network, &mut planned, &all_rules, remote, &mut report)?;
+    let (Some(jars), Some(stored)) = (jars, stored) else {
         return Ok(report);
     };
     for server in &mut planned {
@@ -409,7 +417,7 @@ pub fn deploy(
 
     let mut writes = Vec::new();
     for server in &planned {
-        writes.push(to_write(server, &jars)?);
+        writes.push(to_write(server, &jars, &stored)?);
     }
     if !request.dry_run {
         write_servers(&request.to, &planned, &writes)?;
@@ -625,7 +633,7 @@ fn local_source(network: &Network, planned: &[Planned]) -> LocalSource {
     local
 }
 
-/// The jars by hash, with their source.
+/// The jars or bucket files by hash, with their source.
 type Jars = BTreeMap<Sha256, (Vec<u8>, String)>;
 
 /// Obtains every pinned jar a target does not already hold, each one once.
@@ -681,6 +689,90 @@ fn plan_jars(
         }
     }
     Ok(complete.then_some(jars))
+}
+
+/// Obtains every file of each `bucket.json` that a target does not already
+/// hold. What is deployed is what the network records: changes not uploaded
+/// only get a warning.
+fn plan_stored(
+    network: &Network,
+    planned: &mut [Planned],
+    rules: &[crate::network::Rules],
+    remote: &[&dyn Source],
+    report: &mut Report,
+) -> Result<Option<Jars>, Error> {
+    let mut servers = Vec::new();
+    let mut local = LocalSource::new();
+    for (server, rules) in planned.iter().zip(rules) {
+        let stored = StoredFiles::read(network, &server.server, rules)?;
+        for file in stored.files() {
+            if let Some(hash) = file.recorded {
+                local.add(hash.clone(), network.path(&stored.rel(file.path)));
+            }
+        }
+        servers.push(stored);
+    }
+    let mut sources: Vec<&dyn Source> = vec![&local];
+    sources.extend_from_slice(remote);
+    let mut found = Jars::new();
+    let mut complete = true;
+    for (server, stored) in planned.iter_mut().zip(&servers) {
+        report.extend(not_uploaded(stored));
+        for file in stored.files() {
+            let Some(hash) = file.recorded else {
+                continue;
+            };
+            check_path(&server.target, file.path)?;
+            if server.over && holds(&to_os_path(&server.target, file.path), hash)? {
+                continue;
+            }
+            server.stored.push((file.path.to_owned(), hash.clone()));
+            if found.contains_key(hash) {
+                continue;
+            }
+            let obtained = obtain_file(&sources, hash);
+            let place = |item: Item| {
+                item.server(stored.server().clone())
+                    .path(stored.rel(file.path))
+            };
+            if let Some(bytes) = obtained.found {
+                for problem in obtained.problems {
+                    report.push(place(Item::warning(Code::SourceFailed, problem)));
+                }
+                found.insert(hash.clone(), bytes);
+            } else {
+                complete = false;
+                report.push(place(cannot_get_file(&obtained.problems)));
+            }
+        }
+    }
+    Ok(complete.then_some(found))
+}
+
+/// A warning when a source folder has changes to bucket files that are not
+/// uploaded, which are not deployed.
+fn not_uploaded(stored: &StoredFiles) -> Option<Item> {
+    let changed = stored
+        .files()
+        .filter(|file| {
+            matches!(
+                file.state,
+                State::New | State::Changed | State::Deleted | State::Conflict
+            )
+        })
+        .count();
+    (changed > 0).then(|| {
+        Item::warning(
+            Code::NotUploaded,
+            format!(
+                "{} changed and not uploaded: the network's version is deployed",
+                plural(changed, "bucket file")
+            ),
+        )
+        .server(stored.server().clone())
+        .path(layout::bucket_file(stored.server()))
+        .help("run mcnet upload first to deploy the changes")
+    })
 }
 
 /// Whether `path` holds the bytes with this hash.
@@ -765,13 +857,13 @@ struct Write {
     rel: String,
     bytes: Vec<u8>,
     jar: bool,
-    /// The source of a jar.
+    /// The source of a jar or bucket file.
     from: Option<String>,
 }
 
 /// The files of a server to write: all of them for a new folder, and only
 /// those that differ when writing over one.
-fn to_write(planned: &Planned, jars: &Jars) -> Result<Vec<Write>, Error> {
+fn to_write(planned: &Planned, jars: &Jars, stored: &Jars) -> Result<Vec<Write>, Error> {
     let mut writes = Vec::new();
     for (rel, content) in &planned.files {
         let bytes = match content {
@@ -794,14 +886,19 @@ fn to_write(planned: &Planned, jars: &Jars) -> Result<Vec<Write>, Error> {
             from: None,
         });
     }
-    for (rel, hash) in &planned.jars {
-        let (bytes, from) = &jars[hash];
-        writes.push(Write {
-            rel: rel.clone(),
-            bytes: bytes.clone(),
-            jar: true,
-            from: Some(from.clone()),
-        });
+    for (files, contents, jar) in [
+        (&planned.stored, stored, false),
+        (&planned.jars, jars, true),
+    ] {
+        for (rel, hash) in files {
+            let (bytes, from) = &contents[hash];
+            writes.push(Write {
+                rel: rel.clone(),
+                bytes: bytes.clone(),
+                jar,
+                from: Some(from.clone()),
+            });
+        }
     }
     Ok(writes)
 }

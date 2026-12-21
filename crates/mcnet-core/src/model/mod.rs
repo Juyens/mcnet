@@ -1,12 +1,14 @@
-//! The formats of a network: `server.json`, `server.rules.json` and the
-//! plugin manifests, all at version 1.
+//! The formats of a network: `server.json`, `server.rules.json`, the plugin
+//! manifests and `bucket.json`, all at version 1.
 
+mod bucket_files;
 mod load;
 mod manifest;
 mod server;
 mod values;
 mod version;
 
+pub use bucket_files::BucketFiles;
 pub use load::{Format, FormatError, LoadError};
 pub use manifest::{Destination, Manifest, Rule, Secret};
 pub use server::{Pin, Plugin, Server};

@@ -44,10 +44,10 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `rules sync` | Regenerates each server's `.gitignore` from its rules. |
 | `rules explain <path>` | Says which rule decides a file and why. |
 | `run --server <name> -- <command>` | Runs a server with its secrets filled in, then puts the placeholders back. |
-| `check [--write]` | Checks access to the jar bucket. |
-| `upload` | Uploads the pinned jars the bucket does not have; with `--private-only`, only those without a url. |
-| `fetch` | Puts missing or changed pinned files in place. |
-| `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
+| `check [--write]` | Checks access to the bucket. |
+| `upload` | Uploads the pinned jars and the files of `bucket` rules; with `--private-only`, leaves out jars with a url. |
+| `fetch` | Puts in place the pinned files and bucket files that are missing or out of date. |
+| `prune` | Deletes from the bucket what no server uses, after confirmation. |
 | `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
 | `validate` | Checks the network without changing it. |
 | `upgrade` | Replaces mcnet itself with the latest release. |

@@ -57,6 +57,10 @@ pub enum Destination {
     Git,
     /// Belongs to the running server: worlds, logs, plugin data.
     Ignore,
+    /// Part of the server's description, kept in the bucket and out of
+    /// Git, such as purchased models. mcnet upload records its hashes in
+    /// bucket.json.
+    Bucket,
 }
 
 impl Destination {
@@ -64,6 +68,7 @@ impl Destination {
         match self {
             Destination::Git => "git",
             Destination::Ignore => "ignore",
+            Destination::Bucket => "bucket",
         }
     }
 }

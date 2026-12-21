@@ -57,6 +57,16 @@ pub enum Code {
     JarNotInBucket,
     /// An unused jar `prune` keeps because it was uploaded recently.
     JarYoung,
+    /// A file of a `bucket` rule changed on this machine and not uploaded.
+    NotUploaded,
+    /// A file of `bucket.json` that is not there.
+    FileMissing,
+    /// A bucket file older here than in the network.
+    FileOutdated,
+    /// A bucket file changed both here and in the network.
+    FileConflict,
+    /// A file of `bucket.json` the bucket does not have.
+    FileNotInBucket,
     /// A source of jars that failed or gave the wrong bytes.
     SourceFailed,
     /// A rule that matches no file.
@@ -126,6 +136,11 @@ impl Code {
             Code::JarMissing => "jar-missing",
             Code::JarNotInBucket => "jar-not-in-bucket",
             Code::JarYoung => "jar-young",
+            Code::NotUploaded => "not-uploaded",
+            Code::FileMissing => "file-missing",
+            Code::FileOutdated => "file-outdated",
+            Code::FileConflict => "file-conflict",
+            Code::FileNotInBucket => "file-not-in-bucket",
             Code::SourceFailed => "source-failed",
             Code::RuleUnused => "rule-unused",
             Code::RuleShadowed => "rule-shadowed",
@@ -283,6 +298,10 @@ impl Report {
         self.items.push(item);
     }
 
+    pub fn extend(&mut self, items: impl IntoIterator<Item = Item>) {
+        self.items.extend(items);
+    }
+
     /// Sets the command's own result, shown under `data` in JSON.
     pub fn set_data(&mut self, data: &impl Serialize) -> Result<(), serde_json::Error> {
         self.data = serde_json::to_value(data)?;
@@ -418,6 +437,11 @@ mod tests {
             Code::JarMissing,
             Code::JarNotInBucket,
             Code::JarYoung,
+            Code::NotUploaded,
+            Code::FileMissing,
+            Code::FileOutdated,
+            Code::FileConflict,
+            Code::FileNotInBucket,
             Code::SourceFailed,
             Code::RuleUnused,
             Code::RuleShadowed,

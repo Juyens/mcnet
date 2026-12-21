@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::Error;
-use crate::model::{LoadError, Manifest, PluginName, Rule, Secret, Server, ServerName};
+use crate::model::{
+    BucketFiles, LoadError, Manifest, PluginName, Rule, Secret, Server, ServerName,
+};
 
 /// The folder of the servers.
 pub const SERVERS: &str = "servers";
@@ -17,6 +19,11 @@ pub const MANIFESTS: &str = "manifests";
 pub const SCHEMA: &str = "schema";
 /// The file that marks the root of a network.
 pub const MARKER: &str = "schema/server.schema.json";
+
+/// The file in `files/` with the hashes of the bucket files this machine
+/// last had in common with the network. It tells a file changed here from
+/// one that is out of date, and never goes to Git.
+pub const SYNCED: &str = ".mcnet-synced.json";
 
 /// Paths of a network, relative to its root.
 pub mod layout {
@@ -28,6 +35,15 @@ pub mod layout {
 
     pub fn server_file(server: &ServerName) -> String {
         format!("{}/{server}/server.json", super::SERVERS)
+    }
+
+    /// The hashes of the server's files kept in the bucket.
+    pub fn bucket_file(server: &ServerName) -> String {
+        format!("{}/{server}/bucket.json", super::SERVERS)
+    }
+
+    pub fn synced_file(server: &ServerName) -> String {
+        format!("{}/{server}/files/{}", super::SERVERS, super::SYNCED)
     }
 
     /// The folder with the server's own files, the root of every rule.
@@ -175,6 +191,17 @@ impl Network {
         Ok(Manifest::load(&self.path(rel))?)
     }
 
+    /// Reads `servers/<server>/bucket.json`; empty when it does not exist.
+    pub fn load_bucket_files(&self, server: &ServerName) -> Result<BucketFiles, Error> {
+        let rel = layout::bucket_file(server);
+        self.check_path(&rel)?;
+        let path = self.path(&rel);
+        if !path.exists() {
+            return Ok(BucketFiles::default());
+        }
+        Ok(BucketFiles::load(&path)?)
+    }
+
     /// Reads the server's rules: `server.rules.json`, then the manifest of
     /// each plugin in `server.json` order.
     pub fn load_rules(&self, server: &Server) -> Result<Rules, Error> {
@@ -290,14 +317,19 @@ impl Rules {
 }
 
 /// Whether a path is one mcnet manages itself and no rule decides: the
-/// generated `.gitignore`, jars, `.env` files and temporary files.
+/// generated `.gitignore`, jars, `.env` files and its own files.
 pub fn is_reserved(path: &str) -> bool {
     path == ".gitignore"
         || path.split('/').any(|part| {
             let part = part.to_ascii_lowercase();
-            part == ".env" || part == ".git" || part.starts_with(".mcnet-tmp-")
+            part == ".env" || part == ".git" || is_internal(&part)
         })
         || is_jar(path)
+}
+
+/// Whether a lowercase file name is one mcnet writes for itself.
+pub(crate) fn is_internal(name: &str) -> bool {
+    name == SYNCED || name.starts_with(".mcnet-tmp-")
 }
 
 /// Whether the file name ends in `.jar`, in any case.

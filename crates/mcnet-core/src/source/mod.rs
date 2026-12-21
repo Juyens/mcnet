@@ -1,8 +1,9 @@
-//! Where the bytes of a pinned jar come from.
+//! Where the bytes of a pinned jar or of a bucket file come from.
 //!
-//! A [`Source`] may hold a jar; a [`Store`] is a source mcnet can also
+//! A [`Source`] may hold them; a [`Store`] is a source mcnet can also
 //! write to. The core knows the sources only through these traits and
-//! checks the hash of what they return once, in [`obtain`].
+//! checks the hash of what they return once, in [`obtain`] and
+//! [`obtain_file`].
 
 mod bucket;
 mod local;
@@ -45,16 +46,47 @@ impl SourceError {
 /// The error of a [`Store`].
 pub type StoreError = SourceError;
 
-/// A place that may hold the bytes of a pinned jar.
+/// A place that may hold the bytes of a pinned jar or of a bucket file.
 pub trait Source {
     /// For messages, such as `"the bucket"`.
     fn name(&self) -> &str;
 
     /// The bytes of the pin, or `None` when this source does not have it.
     fn fetch(&self, pin: &Pin) -> Result<Option<Vec<u8>>, SourceError>;
+
+    /// The bytes of a bucket file, or `None` when this source does not have
+    /// it, as those that only know public jars.
+    fn fetch_file(&self, _sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        Ok(None)
+    }
 }
 
-/// A jar in a store.
+/// What an object of a store is. The two are kept apart: each `prune`
+/// knows which hashes of its kind are in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// A file pinned in a `server.json`.
+    Jar,
+    /// A file a `bucket` rule keeps out of Git, listed in a `bucket.json`.
+    File,
+}
+
+impl Kind {
+    /// The key of an object in a bucket.
+    pub fn key(self, sha256: &Sha256) -> String {
+        let (prefix, suffix) = self.affixes();
+        format!("{prefix}{sha256}{suffix}")
+    }
+
+    pub(crate) fn affixes(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Jar => ("jars/", ".jar"),
+            Kind::File => ("files/", ""),
+        }
+    }
+}
+
+/// An object in a store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub sha256: Sha256,
@@ -63,19 +95,14 @@ pub struct Object {
     pub modified: Option<SystemTime>,
 }
 
-/// A source mcnet can also write to. Jars are kept by their SHA-256.
+/// A source mcnet can also write to. Objects are kept by their SHA-256.
 pub trait Store: Source {
-    fn put(&self, sha256: &Sha256, bytes: &[u8]) -> Result<(), StoreError>;
+    fn put(&self, kind: Kind, sha256: &Sha256, bytes: &[u8]) -> Result<(), StoreError>;
 
-    fn delete(&self, sha256: &Sha256) -> Result<(), StoreError>;
+    fn delete(&self, kind: Kind, sha256: &Sha256) -> Result<(), StoreError>;
 
-    /// Every jar in the store.
-    fn list(&self) -> Result<Vec<Object>, StoreError>;
-}
-
-/// The key of a jar in a bucket.
-pub fn jar_key(sha256: &Sha256) -> String {
-    format!("jars/{sha256}.jar")
+    /// Every object of one kind.
+    fn list(&self, kind: Kind) -> Result<Vec<Object>, StoreError>;
 }
 
 /// The result of asking several sources for a pin.
@@ -91,11 +118,24 @@ pub struct Obtained {
 /// hash matches it. A source that fails or delivers other bytes is noted
 /// and the next one is tried.
 pub fn obtain(sources: &[&dyn Source], pin: &Pin) -> Obtained {
+    ask(sources, &pin.sha256, |source| source.fetch(pin))
+}
+
+/// Like [`obtain`], for a bucket file.
+pub fn obtain_file(sources: &[&dyn Source], hash: &Sha256) -> Obtained {
+    ask(sources, hash, |source| source.fetch_file(hash))
+}
+
+fn ask(
+    sources: &[&dyn Source],
+    hash: &Sha256,
+    fetch: impl Fn(&dyn Source) -> Result<Option<Vec<u8>>, SourceError>,
+) -> Obtained {
     let mut problems = Vec::new();
     for source in sources {
-        match source.fetch(pin) {
+        match fetch(*source) {
             Ok(None) => {}
-            Ok(Some(bytes)) if sha256(&bytes) == pin.sha256 => {
+            Ok(Some(bytes)) if &sha256(&bytes) == hash => {
                 return Obtained {
                     found: Some((bytes, source.name().to_owned())),
                     problems,

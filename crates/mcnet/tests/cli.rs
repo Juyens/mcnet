@@ -408,6 +408,89 @@ fn jars_go_to_the_bucket_and_come_back() {
     assert!(!stub.state.lock().unwrap().objects.contains_key(&unused));
 }
 
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Two clones of a network share a model that never enters Git.
+#[test]
+fn bucket_files_travel_between_clones() {
+    let stub = stub::Stub::start();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(temp.path().join("paper.jar"), b"not a real jar").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let add = [
+        "server",
+        "add",
+        "lobby",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    assert_eq!(mcnet(&root, &add).0, 0);
+    std::fs::write(
+        root.join("manifests/lobby/server.rules.json"),
+        r#"{ "manifestVersion": 1, "rules": [{ "path": "models/**", "to": "bucket" }] }"#,
+    )
+    .unwrap();
+    assert_eq!(mcnet(&root, &["rules", "sync"]).0, 0);
+    let model = "servers/lobby/files/models/demon.bbmodel";
+    std::fs::create_dir(root.join("servers/lobby/files/models")).unwrap();
+    std::fs::write(root.join(model), b"a purchased model").unwrap();
+    let mut env = String::new();
+    for (name, value) in stub.variables() {
+        env.push_str(name);
+        env.push('=');
+        env.push_str(&value);
+        env.push('\n');
+    }
+    std::fs::write(root.join(".env"), &env).unwrap();
+
+    let (code, _, stderr) = mcnet_all(&root, &["upload"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains(&format!("Uploaded {model}")), "{stderr}");
+    assert!(
+        stderr.contains("Created servers/lobby/bucket.json"),
+        "{stderr}"
+    );
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "--message", "Network"]);
+    let tracked = git(&root, &["ls-files"]);
+    assert!(tracked.contains("servers/lobby/bucket.json"), "{tracked}");
+    assert!(!tracked.contains("demon"), "{tracked}");
+    assert!(!tracked.contains("mcnet-synced"), "{tracked}");
+
+    git(temp.path(), &["clone", "--quiet", "network", "clone"]);
+    let clone = temp.path().join("clone");
+    std::fs::write(clone.join(".env"), &env).unwrap();
+    let (code, _, stderr) = mcnet_all(&clone, &["run", "--server", "lobby", "--", "echo"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("jar-missing"), "{stderr}");
+    assert!(stderr.contains("file-missing"), "{stderr}");
+    assert!(stderr.contains("run mcnet fetch"), "{stderr}");
+    let (code, _, stderr) = mcnet_all(&clone, &["fetch"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        std::fs::read(clone.join(model)).unwrap(),
+        b"a purchased model"
+    );
+    assert_eq!(mcnet(&clone, &["upload"]).1, "nothing to upload\n");
+    assert_eq!(git(&clone, &["status", "--short"]), "");
+    let (code, _, stderr) = mcnet_all(&clone, &["validate", "--bucket"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(mcnet(&clone, &["prune", "--yes"]).1, "nothing to prune\n");
+}
+
 #[test]
 fn deploy_builds_a_server_with_production_values() {
     let temp = tempfile::tempdir().unwrap();

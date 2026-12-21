@@ -77,27 +77,28 @@ pub enum Command {
     Rules(RulesCommand),
     /// Start a server with its secrets filled in from the .env
     Run(RunArgs),
-    /// Check access to the jar bucket
+    /// Check access to the bucket
     Check {
         /// Also upload, download and delete a test object
         #[arg(long)]
         write: bool,
     },
-    /// Upload the pinned jars the bucket does not have
+    /// Upload the pinned jars and bucket files the bucket does not have
     Upload {
         #[command(flatten)]
         servers: ServerSelection,
-        /// Upload again the jars already there
+        /// Upload again what is already there, and share this machine's copy of
+        /// bucket files that also changed elsewhere
         #[arg(long, conflicts_with = "skip")]
         force: bool,
-        /// Leave out jars that are not on this machine instead of failing
+        /// Leave out what cannot be uploaded instead of failing
         #[arg(long)]
         skip: bool,
-        /// Only jars without a url, which cannot be downloaded again
+        /// Leave out jars with a url, which can be downloaded again
         #[arg(long)]
         private_only: bool,
     },
-    /// Put in place the pinned files that are missing or changed
+    /// Put in place the jars and bucket files that are missing or out of date
     Fetch {
         #[command(flatten)]
         servers: ServerSelection,
@@ -105,9 +106,9 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Delete from the bucket the jars no server pins
+    /// Delete from the bucket what no server uses
     Prune {
-        /// Keep jars uploaded more recently than this
+        /// Keep what was uploaded more recently than this
         #[arg(long, value_name = "DAYS", default_value_t = 1)]
         min_age: u32,
         /// Delete without asking
@@ -136,7 +137,7 @@ pub enum Command {
     Validate {
         #[command(flatten)]
         servers: ServerSelection,
-        /// Require every pinned jar to be in the bucket
+        /// Require every pinned jar and bucket file to be in the bucket
         #[arg(long)]
         bucket: bool,
     },
