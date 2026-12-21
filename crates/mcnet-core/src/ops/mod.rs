@@ -3,6 +3,7 @@
 pub mod bucket;
 pub mod deploy;
 pub mod init;
+pub mod listing;
 pub mod plugin;
 pub mod rules;
 pub mod run;

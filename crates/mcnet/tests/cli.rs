@@ -355,9 +355,14 @@ fn jars_go_to_the_bucket_and_come_back() {
     let jar = root.join("servers/lobby/files/paper.jar");
 
     // Without a bucket, the bucket commands say so.
-    for command in ["check", "upload", "prune"] {
-        let (code, _, stderr) = mcnet_all(&root, &[command]);
-        assert_eq!(code, 1, "{command}");
+    for command in [
+        &["upload"][..],
+        &["bucket", "list"],
+        &["bucket", "check"],
+        &["bucket", "prune"],
+    ] {
+        let (code, _, stderr) = mcnet_all(&root, command);
+        assert_eq!(code, 1, "{command:?}");
         assert!(stderr.contains("no bucket is configured"), "{stderr}");
     }
 
@@ -369,7 +374,7 @@ fn jars_go_to_the_bucket_and_come_back() {
         env.push('\n');
     }
     std::fs::write(root.join(".env"), env).unwrap();
-    let (code, stdout, stderr) = mcnet_all(&root, &["check", "--write"]);
+    let (code, stdout, stderr) = mcnet_all(&root, &["bucket", "check", "--write"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(stdout, "bucket my-jars: read, write and delete access ok\n");
 
@@ -392,17 +397,31 @@ fn jars_go_to_the_bucket_and_come_back() {
     assert_eq!(std::fs::read(&jar).unwrap(), b"not a real jar");
 
     // Every jar is pinned, so nothing is deleted; an unused one is.
-    assert_eq!(mcnet(&root, &["prune", "--yes"]).1, "nothing to prune\n");
+    assert_eq!(
+        mcnet(&root, &["bucket", "prune", "--yes"]).1,
+        "nothing to prune\n"
+    );
+    assert_eq!(
+        mcnet(&root, &["bucket", "list"]).1,
+        "bucket my-jars: 14 B\n\nJars: 1 file, 14 B\n  14 B  paper.jar\n"
+    );
     let unused = format!("jars/{}.jar", "a".repeat(64));
     stub.state
         .lock()
         .unwrap()
         .objects
         .insert(unused.clone(), b"old".to_vec());
-    let (code, _, stderr) = mcnet_all(&root, &["prune"]);
+    let (_, stdout, _) = mcnet_all(&root, &["bucket", "list"]);
+    assert!(
+        stdout.ends_with("\nUnused: 1 file, 3 B (delete with mcnet bucket prune)\n"),
+        "{stdout}"
+    );
+    let (_, stdout, _) = mcnet_all(&root, &["bucket", "list", "--verbose"]);
+    assert!(stdout.contains(&unused), "{stdout}");
+    let (code, _, stderr) = mcnet_all(&root, &["bucket", "prune"]);
     assert_eq!(code, 1);
     assert!(stderr.contains("needs confirmation"), "{stderr}");
-    let (code, _, stderr) = mcnet_all(&root, &["prune", "--yes"]);
+    let (code, _, stderr) = mcnet_all(&root, &["bucket", "prune", "--yes"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains("Deleted"), "{stderr}");
     assert!(!stub.state.lock().unwrap().objects.contains_key(&unused));
@@ -488,7 +507,10 @@ fn bucket_files_travel_between_clones() {
     assert_eq!(git(&clone, &["status", "--short"]), "");
     let (code, _, stderr) = mcnet_all(&clone, &["validate", "--bucket"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(mcnet(&clone, &["prune", "--yes"]).1, "nothing to prune\n");
+    assert_eq!(
+        mcnet(&clone, &["bucket", "prune", "--yes"]).1,
+        "nothing to prune\n"
+    );
 }
 
 #[test]
