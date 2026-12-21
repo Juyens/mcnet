@@ -101,9 +101,11 @@ fn status_writes_and_removes_a_test_object() {
         dry_run: false,
     };
     let temp = tempfile::tempdir().unwrap();
-    for folder in ["servers", "manifests"] {
-        std::fs::create_dir(temp.path().join(folder)).unwrap();
-    }
+    let init = mcnet_core::ops::init::InitRequest {
+        folder: temp.path().to_owned(),
+        dry_run: false,
+    };
+    mcnet_core::ops::init::init(&init).unwrap();
     let network = Network::open(temp.path()).unwrap();
     let (report, found) = status(&network, &store, &request).unwrap();
     assert!(report.ok());

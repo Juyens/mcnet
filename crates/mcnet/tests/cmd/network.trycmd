@@ -121,7 +121,7 @@ error: deleting server survival needs confirmation
 
 
 $ mcnet server remove survival --dry-run
-Would delete servers/survival/ (6 files, 666 B)
+Would delete servers/survival/ (6 files, 645 B)
 Would delete manifests/survival/ (2 files, 525 B)
     Finished 2 changes (dry run, nothing written)
 

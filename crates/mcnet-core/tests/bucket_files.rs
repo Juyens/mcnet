@@ -563,7 +563,8 @@ fn a_copied_server_fetches_the_files_from_this_machine() {
         &server::AddRequest {
             name: "events".parse().unwrap(),
             runtime: vec![JarSource::File(runtime)],
-            minecraft: None,
+            // The server of `machine` says no version.
+            minecraft: Some("26.3".parse().unwrap()),
             proxy: false,
             loader: None,
             from: Some("survival".parse().unwrap()),

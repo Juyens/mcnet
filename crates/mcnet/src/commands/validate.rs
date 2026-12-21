@@ -126,9 +126,13 @@ mod tests {
     /// A network whose only problem is its missing root `.gitignore`.
     fn report() -> Report {
         let temp = tempfile::tempdir().unwrap();
-        for folder in ["servers", "manifests"] {
-            std::fs::create_dir(temp.path().join(folder)).unwrap();
-        }
+        let init = mcnet_core::ops::init::InitRequest {
+            folder: temp.path().to_owned(),
+            dry_run: false,
+        };
+        mcnet_core::ops::init::init(&init).unwrap();
+        // Without a root .gitignore that keeps jars out.
+        std::fs::write(temp.path().join(".gitignore"), "").unwrap();
         let network = Network::open(temp.path()).unwrap();
         let request = ValidateRequest {
             server: None,

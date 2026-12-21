@@ -27,8 +27,7 @@
     },
     "proxy": {
       "description": "Whether it is a proxy, such as Velocity, that connects players to other servers.",
-      "type": "boolean",
-      "default": false
+      "type": "boolean"
     },
     "runtime": {
       "description": "Pinned files the server needs to start that are not plugins. Can be empty.",
