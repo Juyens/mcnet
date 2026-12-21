@@ -8,6 +8,7 @@
 mod bucket;
 mod local;
 mod memory;
+mod transfer;
 mod url;
 
 use std::time::SystemTime;
@@ -15,6 +16,7 @@ use std::time::SystemTime;
 pub use bucket::{BucketConfig, BucketStore};
 pub use local::LocalSource;
 pub use memory::MemoryStore;
+pub(crate) use transfer::{obtain_files, obtain_pins, transfer};
 pub use url::UrlSource;
 
 use crate::jar::sha256;
@@ -47,7 +49,8 @@ impl SourceError {
 pub type StoreError = SourceError;
 
 /// A place that may hold the bytes of a pinned jar or of a bucket file.
-pub trait Source {
+/// Several threads ask it at once.
+pub trait Source: Sync {
     /// For messages, such as `"the bucket"`.
     fn name(&self) -> &str;
 

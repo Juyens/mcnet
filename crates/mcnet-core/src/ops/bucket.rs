@@ -20,7 +20,9 @@ use crate::network::{Network, layout};
 use crate::ops::rules::stale_gitignore;
 use crate::plan::{Plan, write_file};
 use crate::report::{Code, Item, Report};
-use crate::source::{Kind, LocalSource, Object, Source, Store, obtain, obtain_file};
+use crate::source::{
+    Kind, LocalSource, Object, Source, Store, obtain_files, obtain_pins, transfer,
+};
 
 /// A pinned file of one server.
 #[derive(Debug, Clone)]
@@ -289,21 +291,24 @@ pub fn upload(
     }
     let mut uploaded = Vec::new();
     if !skipped || request.skip {
-        for pin in wanted {
-            if !request.dry_run {
-                // Read again, one jar at a time, checking the hash once more.
-                let Some(bytes) = local.fetch(&pin.pin)? else {
-                    report.push(cannot_upload(network, pin, false));
-                    break;
-                };
-                if let Err(error) = store.put(Kind::Jar, &pin.pin.sha256, &bytes) {
-                    report.push(failed(error.message, error.help));
-                    break;
-                }
+        let sent = transfer(Kind::Jar, &wanted, |pin| {
+            if request.dry_run {
+                return Ok(());
             }
-            uploaded.push(pin.pin.sha256.clone());
-            report.push(Item::change(Code::Upload, pin.rel.clone()).server(pin.server.clone()));
-        }
+            // Read again, checking the hash once more.
+            let bytes = local
+                .fetch(&pin.pin)
+                .map_err(|error| failed(error.message, error.help))?
+                .ok_or_else(|| cannot_upload(network, pin, false))?;
+            store
+                .put(Kind::Jar, &pin.pin.sha256, &bytes)
+                .map_err(|error| failed(error.message, error.help))
+        });
+        let sent = wanted.iter().zip(sent).map(|(pin, sent)| {
+            let change = Item::change(Code::Upload, pin.rel.clone()).server(pin.server.clone());
+            (&pin.pin.sha256, change, sent)
+        });
+        report_sent(sent, &mut uploaded, &mut report);
         // An error now is an upload that stopped halfway.
         if report.ok() {
             already += upload_files(
@@ -323,6 +328,27 @@ pub fn upload(
         })
         .expect("upload data always serializes");
     Ok(report)
+}
+
+/// Reports the objects that were uploaded and then, when the upload stopped
+/// halfway, the first reason.
+fn report_sent<'a>(
+    sent: impl Iterator<Item = (&'a Sha256, Item, Option<Result<(), Item>>)>,
+    uploaded: &mut Vec<Sha256>,
+    report: &mut Report,
+) {
+    let mut stopped = None;
+    for (hash, change, result) in sent {
+        match result {
+            Some(Ok(())) => {
+                uploaded.push(hash.clone());
+                report.push(change);
+            }
+            Some(Err(problem)) => stopped = stopped.or(Some(problem)),
+            None => {}
+        }
+    }
+    report.extend(stopped);
 }
 
 /// The hashes of every object of one kind.
@@ -424,36 +450,29 @@ fn upload_files(
     if request.force {
         present.clear();
     }
+    let mut to_send = Vec::new();
     for update in updates {
         for (path, hash) in &update.wanted {
-            if present.contains(*hash) {
+            if present.insert((*hash).clone()) {
+                to_send.push((update.stored, update.stored.rel(path), *hash));
+            } else {
                 already += 1;
-                continue;
             }
-            let rel = update.stored.rel(path);
-            if !request.dry_run {
-                let full = network.path(&rel);
-                let bytes = std::fs::read(&full).map_err(Error::io_with("read", &full))?;
-                if &sha256(&bytes) != *hash {
-                    let help = "close what is writing it and run mcnet upload again";
-                    report.push(
-                        failed(
-                            "the file changed while uploading".to_owned(),
-                            Some(help.to_owned()),
-                        )
-                        .path(rel),
-                    );
-                    return Ok(already);
-                }
-                if let Err(error) = store.put(Kind::File, hash, &bytes) {
-                    report.push(failed(error.message, error.help));
-                    return Ok(already);
-                }
-            }
-            present.insert((*hash).clone());
-            uploaded.push((*hash).clone());
-            report.push(Item::change(Code::Upload, rel).server(update.stored.server().clone()));
         }
+    }
+    let sent = transfer(Kind::File, &to_send, |(_, rel, hash)| {
+        if request.dry_run {
+            return Ok(());
+        }
+        send_file(network, store, rel, hash)
+    });
+    let sent = to_send.iter().zip(sent).map(|((stored, rel, hash), sent)| {
+        let change = Item::change(Code::Upload, rel.clone()).server(stored.server().clone());
+        (*hash, change, sent)
+    });
+    report_sent(sent, uploaded, report);
+    if !report.ok() {
+        return Ok(already);
     }
     for update in updates {
         let stored = update.stored;
@@ -472,6 +491,23 @@ fn upload_files(
         }
     }
     Ok(already)
+}
+
+/// Uploads one bucket file, or says why not.
+fn send_file(network: &Network, store: &dyn Store, rel: &str, hash: &Sha256) -> Result<(), Item> {
+    let bytes = std::fs::read(network.path(rel))
+        .map_err(|error| failed(format!("cannot read the file: {error}"), None).path(rel))?;
+    if &sha256(&bytes) != hash {
+        let help = "close what is writing it and run mcnet upload again";
+        return Err(failed(
+            "the file changed while uploading".to_owned(),
+            Some(help.to_owned()),
+        )
+        .path(rel));
+    }
+    store
+        .put(Kind::File, hash, &bytes)
+        .map_err(|error| failed(error.message, error.help))
 }
 
 fn cannot_upload(network: &Network, pin: &ServerPin, skip: bool) -> Item {
@@ -561,15 +597,16 @@ pub fn fetch(
     let mut sources: Vec<&dyn Source> = vec![&local];
     sources.extend_from_slice(remote);
     // Each jar once, even when several servers pin it.
+    let mut all = obtain_pins(&sources, wanted.iter().map(|pin| &pin.pin));
     let mut jars: BTreeMap<Sha256, (Vec<u8>, String)> = BTreeMap::new();
     let mut writes: Vec<(PathBuf, &ServerPin, Sha256)> = Vec::new();
     let mut missing = false;
     for pin in &wanted {
         let hash = pin.pin.sha256.clone();
         if !jars.contains_key(&hash) {
-            let obtained = obtain(&sources, &pin.pin);
-            if let Some(found) = obtained.found {
-                for problem in obtained.problems {
+            let obtained = all.get_mut(&hash).expect("every pin was asked for");
+            if let Some(found) = obtained.found.take() {
+                for problem in obtained.problems.drain(..) {
                     report.push(
                         Item::warning(Code::SourceFailed, problem)
                             .server(pin.server.clone())
@@ -595,7 +632,7 @@ pub fn fetch(
         }
         writes.push((network.path(&pin.rel), pin, hash));
     }
-    let contents = obtain_files(network, remote, &wanted_files, &mut report)?;
+    let contents = obtain_wanted(network, remote, &wanted_files, &mut report)?;
     let Some(contents) = contents.filter(|_| !missing) else {
         return Ok(report);
     };
@@ -657,7 +694,7 @@ fn put_files(
 
 /// Obtains each wanted bucket file once, by hash, with its source. `None`
 /// when one is missing, with an error item for each.
-fn obtain_files<'a>(
+fn obtain_wanted<'a>(
     network: &Network,
     remote: &[&dyn Source],
     wanted: &[Wanted<'a>],
@@ -670,15 +707,16 @@ fn obtain_files<'a>(
     let here = local_files(network)?;
     let mut sources: Vec<&dyn Source> = vec![&here];
     sources.extend_from_slice(remote);
+    let mut all = obtain_files(&sources, wanted.iter().map(|(_, _, hash)| *hash));
     let mut complete = true;
     for (stored, path, hash) in wanted {
         if contents.contains_key(hash) {
             continue;
         }
         let place = |item: Item| item.server(stored.server().clone()).path(stored.rel(path));
-        let obtained = obtain_file(&sources, hash);
-        if let Some(found) = obtained.found {
-            for problem in obtained.problems {
+        let obtained = all.get_mut(*hash).expect("every file was asked for");
+        if let Some(found) = obtained.found.take() {
+            for problem in obtained.problems.drain(..) {
                 report.push(place(Item::warning(Code::SourceFailed, problem)));
             }
             contents.insert(*hash, found);
