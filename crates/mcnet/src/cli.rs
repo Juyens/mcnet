@@ -93,6 +93,9 @@ pub enum Command {
         /// Leave out jars that are not on this machine instead of failing
         #[arg(long)]
         skip: bool,
+        /// Only jars without a url, which cannot be downloaded again
+        #[arg(long)]
+        private_only: bool,
     },
     /// Put in place the pinned files that are missing or changed
     Fetch {

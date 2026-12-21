@@ -44,7 +44,7 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `rules explain <path>` | Says which rule decides a file and why. |
 | `run --server <name> -- <command>` | Runs a server with its secrets filled in, then puts the placeholders back. |
 | `check [--write]` | Checks access to the jar bucket. |
-| `upload` | Uploads the pinned jars the bucket does not have. |
+| `upload` | Uploads the pinned jars the bucket does not have; with `--private-only`, only those without a url. |
 | `fetch` | Puts missing or changed pinned files in place. |
 | `prune` | Deletes from the bucket the jars no server pins, after confirmation. |
 | `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
