@@ -1,4 +1,4 @@
-//! `check`, `upload`, `fetch`, `prune` and `validate` with a bucket in
+//! `status`, `upload`, `fetch`, `prune` and `validate` with a bucket in
 //! memory.
 
 mod common;
@@ -10,7 +10,7 @@ use mcnet_core::Error;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::Pin;
 use mcnet_core::ops::bucket::{
-    CheckRequest, FetchRequest, PruneRequest, UploadRequest, check, fetch, prune, upload,
+    FetchRequest, PruneRequest, StatusRequest, UploadRequest, fetch, prune, status, upload,
 };
 use mcnet_core::ops::validate::{Places, ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer};
@@ -397,32 +397,40 @@ fn prune_refuses_to_guess_what_is_used() {
     assert_eq!(store.len(), 4);
 }
 
-#[test]
-fn check_leaves_the_bucket_as_it_was() {
-    let (fixture, store) = (fixture(), filled_store());
-    let request = CheckRequest {
-        write: true,
-        dry_run: false,
-    };
-    let report = check(&fixture.network, &store, "jars", &request).unwrap();
-    assert!(report.ok());
-    assert_eq!(codes(&report), BTreeMap::new());
-    assert_eq!(store.len(), 2);
+fn status_request(dry_run: bool) -> StatusRequest {
+    StatusRequest {
+        bucket: "jars".to_owned(),
+        endpoint: "https://example.com".to_owned(),
+        prefix: None,
+        dry_run,
+    }
 }
 
 #[test]
-fn check_says_what_nobody_uses_and_what_is_missing() {
+fn status_leaves_the_bucket_as_it_was() {
+    let (fixture, store) = (fixture(), filled_store());
+    let (report, found) = status(&fixture.network, &store, &status_request(false)).unwrap();
+    assert!(report.ok());
+    assert_eq!(codes(&report), BTreeMap::new());
+    assert_eq!((found.write, found.delete), (Some(true), Some(true)));
+    assert_eq!(
+        (found.objects, found.unused, found.missing),
+        (2, Some(0), Some(0))
+    );
+    assert_eq!(store.len(), 2);
+    let (_, dry) = status(&fixture.network, &store, &status_request(true)).unwrap();
+    assert_eq!((dry.write, dry.delete), (None, None));
+}
+
+#[test]
+fn status_says_what_nobody_uses_and_what_is_missing() {
     let (fixture, store) = (fixture(), store_with_unused());
     let hash = sha256(b"model");
     fixture.write(
         "servers/survival/bucket.json",
         format!(r#"{{ "bucketVersion": 1, "files": {{ "models/a.bin": "{hash}" }} }}"#),
     );
-    let request = CheckRequest {
-        write: false,
-        dry_run: false,
-    };
-    let report = check(&fixture.network, &store, "jars", &request).unwrap();
+    let (report, found) = status(&fixture.network, &store, &status_request(true)).unwrap();
     let unused = items(&report, Level::Warning, Code::BucketUnused);
     assert_eq!(
         unused[0].message.as_deref(),
@@ -433,13 +441,15 @@ fn check_says_what_nobody_uses_and_what_is_missing() {
         missing[0].path.as_deref(),
         Some("servers/survival/files/models/a.bin")
     );
+    assert_eq!((found.unused, found.missing), (Some(2), Some(1)));
     assert_eq!(report.data()["unused"], 2);
 
     // A server that cannot be read does not hide whether the bucket works.
     fixture.write("servers/broken/server.json", "{}");
-    let report = check(&fixture.network, &store, "jars", &request).unwrap();
+    let (report, found) = status(&fixture.network, &store, &status_request(true)).unwrap();
     assert!(report.ok());
     assert_eq!(items(&report, Level::Warning, Code::InvalidFile).len(), 1);
+    assert_eq!(found.unused, None);
 }
 
 fn validation(fixture: &Fixture, bucket: Option<&dyn Store>) -> Report {

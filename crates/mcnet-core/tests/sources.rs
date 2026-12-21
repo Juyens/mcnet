@@ -9,7 +9,7 @@ use mcnet_core::env::Values;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::Pin;
 use mcnet_core::network::Network;
-use mcnet_core::ops::bucket::{CheckRequest, check};
+use mcnet_core::ops::bucket::{StatusRequest, status};
 use mcnet_core::source::{BucketConfig, BucketStore, Kind, Source, Store, UrlSource};
 
 use stub::{ACCESS_KEY, SECRET_KEY, Stub};
@@ -91,11 +91,13 @@ fn a_bucket_keeps_files_apart_from_jars() {
 }
 
 #[test]
-fn check_writes_and_removes_a_test_object() {
+fn status_writes_and_removes_a_test_object() {
     let stub = Stub::start();
     let store = store(&stub.variables());
-    let request = CheckRequest {
-        write: true,
+    let request = StatusRequest {
+        bucket: "my-jars".to_owned(),
+        endpoint: stub.url.clone(),
+        prefix: None,
         dry_run: false,
     };
     let temp = tempfile::tempdir().unwrap();
@@ -103,8 +105,9 @@ fn check_writes_and_removes_a_test_object() {
         std::fs::create_dir(temp.path().join(folder)).unwrap();
     }
     let network = Network::open(temp.path()).unwrap();
-    let report = check(&network, &store, "my-jars", &request).unwrap();
+    let (report, found) = status(&network, &store, &request).unwrap();
     assert!(report.ok());
+    assert_eq!(found.delete, Some(true));
     let state = stub.state.lock().unwrap();
     assert!(state.objects.is_empty());
     assert!(state.requests.iter().any(|r| r.starts_with("PUT ")));
@@ -165,4 +168,25 @@ fn a_url_is_downloaded_and_a_missing_one_says_so() {
     let missing = format!("{}/files/b.jar", stub.url);
     let error = source.fetch(&pin(b"x", Some(&missing))).unwrap_err();
     assert_eq!(error.to_string(), format!("{missing} answered 404"));
+}
+
+#[test]
+fn a_prefix_keeps_each_network_apart() {
+    let stub = Stub::start();
+    let mut variables = stub.variables().to_vec();
+    variables.push(("MCNET_BUCKET_PREFIX", "drimtim/".to_owned()));
+    let mine = store(&variables);
+    let others = store(&stub.variables());
+    mine.put(Kind::Jar, &sha256(b"mine"), b"mine").unwrap();
+    others
+        .put(Kind::Jar, &sha256(b"theirs"), b"theirs")
+        .unwrap();
+    let key = format!("drimtim/{}", Kind::Jar.key(&sha256(b"mine")));
+    assert!(stub.state.lock().unwrap().objects.contains_key(&key));
+    let listed = mine.list(Kind::Jar).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].sha256, sha256(b"mine"));
+    assert_eq!(mine.fetch(&pin(b"theirs", None)).unwrap(), None);
+    mine.delete(Kind::Jar, &sha256(b"mine")).unwrap();
+    assert_eq!(mine.list(Kind::Jar).unwrap().len(), 0);
 }

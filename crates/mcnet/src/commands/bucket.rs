@@ -1,16 +1,16 @@
-//! `mcnet bucket list`, `check` and `prune`.
+//! `mcnet bucket status`, `list` and `prune`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::Duration;
 
 use mcnet_core::model::ServerName;
-use mcnet_core::ops::bucket::{CheckRequest, PruneRequest, check, prune};
+use mcnet_core::ops::bucket::{PruneRequest, Status, StatusRequest, prune, status};
 use mcnet_core::ops::format_size;
 use mcnet_core::ops::listing::{Entry, Group, ListRequest, Listing, Unused, list, stored_size};
 
 use super::transfer::with_nothing;
-use super::{Output, network, require_bucket};
+use super::{Output, bucket_config, network, require_bucket};
 use crate::cli::{BucketCommand, GlobalOptions};
 use crate::prompt::TerminalConfirm;
 
@@ -27,18 +27,16 @@ pub fn run(command: &BucketCommand, global: &GlobalOptions) -> anyhow::Result<Ou
             let text = describe(&name, &listing, global.verbose);
             Ok(Output::new(report, text))
         }
-        BucketCommand::Check { write } => {
-            let request = CheckRequest {
-                write: *write,
+        BucketCommand::Status => {
+            let config = bucket_config(&network)?;
+            let request = StatusRequest {
+                bucket: name,
+                endpoint: config.endpoint().to_owned(),
+                prefix: config.prefix().map(str::to_owned),
                 dry_run: global.dry_run,
             };
-            let report = check(&network, &store, &name, &request)?;
-            let access = if *write && !global.dry_run {
-                "read, write and delete access ok"
-            } else {
-                "read access ok"
-            };
-            Ok(Output::new(report, format!("bucket {name}: {access}\n")))
+            let (report, status) = status(&network, &store, &request)?;
+            Ok(Output::new(report, show_status(&status)))
         }
         BucketCommand::Prune { min_age, yes } => {
             let request = PruneRequest {
@@ -50,6 +48,40 @@ pub fn run(command: &BucketCommand, global: &GlobalOptions) -> anyhow::Result<Ou
             Ok(with_nothing(report, "nothing to prune\n"))
         }
     }
+}
+
+/// The status for people, one line each.
+fn show_status(status: &Status) -> String {
+    let answer = |done: Option<bool>| match done {
+        Some(true) => "ok",
+        Some(false) => "no",
+        None => "not tried",
+    };
+    let count = |count: Option<usize>| match count {
+        Some(0) => "none".to_owned(),
+        Some(count) => files(count),
+        None => "unknown".to_owned(),
+    };
+    let mut lines = vec![
+        ("Bucket", status.bucket.clone()),
+        ("Endpoint", status.endpoint.clone()),
+    ];
+    if let Some(prefix) = &status.prefix {
+        lines.push(("Prefix", format!("{prefix}/")));
+    }
+    lines.extend([
+        ("Read", "ok".to_owned()),
+        ("Write", answer(status.write).to_owned()),
+        ("Delete", answer(status.delete).to_owned()),
+        ("Holds", total(status.objects, status.bytes)),
+        ("Unused", count(status.unused)),
+        ("Missing", count(status.missing)),
+    ]);
+    let mut text = String::new();
+    for (name, value) in lines {
+        let _ = writeln!(text, "{name:<9} {value}");
+    }
+    text
 }
 
 /// The listing for people: jars one by one and files by rule, or one level

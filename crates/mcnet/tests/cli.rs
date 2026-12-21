@@ -379,7 +379,7 @@ fn jars_go_to_the_bucket_and_come_back() {
     for command in [
         &["upload"][..],
         &["bucket", "list"],
-        &["bucket", "check"],
+        &["bucket", "status"],
         &["bucket", "prune"],
     ] {
         let (code, _, stderr) = mcnet_all(&root, command);
@@ -395,9 +395,16 @@ fn jars_go_to_the_bucket_and_come_back() {
         env.push('\n');
     }
     std::fs::write(root.join(".env"), env).unwrap();
-    let (code, stdout, stderr) = mcnet_all(&root, &["bucket", "check", "--write"]);
+    let (code, stdout, stderr) = mcnet_all(&root, &["bucket", "status"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout, "bucket my-jars: read, write and delete access ok\n");
+    for line in [
+        "Bucket    my-jars\n",
+        "Read      ok\n",
+        "Write     ok\n",
+        "Delete    ok\n",
+    ] {
+        assert!(stdout.contains(line), "{stdout}");
+    }
 
     let (code, _, stderr) = mcnet_all(&root, &["upload"]);
     assert_eq!(code, 0, "{stderr}");

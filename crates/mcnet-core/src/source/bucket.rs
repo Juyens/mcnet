@@ -22,6 +22,8 @@ const ACCESS_KEY: &str = "MCNET_BUCKET_ACCESS_KEY_ID";
 const SECRET_KEY: &str = "MCNET_BUCKET_SECRET_ACCESS_KEY";
 /// R2 takes `auto`; other services want the region of the bucket.
 const REGION: &str = "MCNET_BUCKET_REGION";
+/// A folder of the bucket for this network, so that several share one.
+const PREFIX: &str = "MCNET_BUCKET_PREFIX";
 /// Enough for a big jar that shares a slow connection with others. A server
 /// that stops answering is noticed much earlier.
 const TIMEOUT: Duration = Duration::from_mins(40);
@@ -33,6 +35,8 @@ pub struct BucketConfig {
     endpoint: String,
     bucket: String,
     region: String,
+    /// Without slashes at either end.
+    prefix: Option<String>,
     access_key: String,
     secret_key: String,
 }
@@ -43,6 +47,7 @@ impl std::fmt::Debug for BucketConfig {
             .field("endpoint", &self.endpoint)
             .field("bucket", &self.bucket)
             .field("region", &self.region)
+            .field("prefix", &self.prefix)
             .finish_non_exhaustive()
     }
 }
@@ -71,10 +76,17 @@ impl BucketConfig {
         let endpoint = get(ENDPOINT).unwrap_or_default().trim_end_matches('/');
         let bucket = get(NAME).unwrap_or_default();
         check_settings(endpoint, bucket)?;
+        let prefix = get(PREFIX).map(|prefix| prefix.trim_matches('/'));
+        if let Some(prefix) = prefix {
+            check_prefix(prefix)?;
+        }
         Ok(Some(Self {
             endpoint: endpoint.to_owned(),
             bucket: bucket.to_owned(),
             region: get(REGION).unwrap_or("auto").to_owned(),
+            prefix: prefix
+                .filter(|prefix| !prefix.is_empty())
+                .map(str::to_owned),
             access_key: get(ACCESS_KEY).unwrap_or_default().to_owned(),
             secret_key: get(SECRET_KEY).unwrap_or_default().to_owned(),
         }))
@@ -83,6 +95,33 @@ impl BucketConfig {
     pub fn bucket(&self) -> &str {
         &self.bucket
     }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub fn prefix(&self) -> Option<&str> {
+        self.prefix.as_deref()
+    }
+}
+
+/// A prefix is folders of plain names, such as `drimtim` or `nets/drimtim`.
+fn check_prefix(prefix: &str) -> Result<(), Error> {
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && part != "."
+            && part != ".."
+    };
+    if prefix.is_empty() || prefix.split('/').all(part) {
+        return Ok(());
+    }
+    Err(Error::invalid(
+        format!("{PREFIX} is not a valid folder"),
+        "use letters, digits, - and _, with / between folders, such as drimtim",
+    ))
 }
 
 /// Catches values that cannot work before any request is sent.
@@ -178,8 +217,20 @@ impl BucketStore {
         self.redact(error)
     }
 
+    /// The key of an object, inside the prefix.
+    fn key(&self, kind: Kind, sha256: &Sha256) -> String {
+        self.prefixed(&kind.key(sha256))
+    }
+
+    fn prefixed(&self, key: &str) -> String {
+        match &self.config.prefix {
+            Some(prefix) => format!("{prefix}/{key}"),
+            None => key.to_owned(),
+        }
+    }
+
     fn get(&self, kind: Kind, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
-        let key = kind.key(sha256);
+        let key = self.key(kind, sha256);
         match self.bucket.get_object(&key) {
             Ok(response) => Ok(Some(response.into_bytes().to_vec())),
             Err(S3Error::HttpFailWithBody(404, body)) if !body.contains("NoSuchBucket") => Ok(None),
@@ -218,7 +269,7 @@ impl Source for BucketStore {
 
 impl Store for BucketStore {
     fn put(&self, kind: Kind, sha256: &Sha256, bytes: &[u8]) -> Result<(), StoreError> {
-        let key = kind.key(sha256);
+        let key = self.key(kind, sha256);
         self.bucket
             .put_object(&key, bytes)
             .map(drop)
@@ -226,7 +277,7 @@ impl Store for BucketStore {
     }
 
     fn delete(&self, kind: Kind, sha256: &Sha256) -> Result<(), StoreError> {
-        let key = kind.key(sha256);
+        let key = self.key(kind, sha256);
         self.bucket
             .delete_object(&key)
             .map(drop)
@@ -234,10 +285,11 @@ impl Store for BucketStore {
     }
 
     fn list(&self, kind: Kind) -> Result<Vec<Object>, StoreError> {
-        let (prefix, suffix) = kind.affixes();
+        let (folder, suffix) = kind.affixes();
+        let prefix = self.prefixed(folder);
         let pages = self
             .bucket
-            .list(prefix.to_owned(), None)
+            .list(prefix.clone(), None)
             .map_err(|error| self.explain("list the bucket", &error))?;
         Ok(pages
             .into_iter()
@@ -245,12 +297,12 @@ impl Store for BucketStore {
             .filter_map(|object| {
                 let sha256: Sha256 = object
                     .key
-                    .strip_prefix(prefix)?
+                    .strip_prefix(&prefix)?
                     .strip_suffix(suffix)?
                     .parse()
                     .ok()?;
                 // Keys mcnet would not write are not its objects.
-                (kind.key(&sha256) == object.key).then(|| Object {
+                (self.key(kind, &sha256) == object.key).then(|| Object {
                     sha256,
                     size: object.size,
                     modified: parse_time(&object.last_modified),
@@ -315,6 +367,11 @@ mod tests {
             .unwrap();
         assert_eq!(config.endpoint, "https://account.example.com");
         assert_eq!(config.region, "auto");
+        assert_eq!(config.prefix(), None);
+        let mut pairs = full();
+        pairs.push((PREFIX, "/nets/drimtim/"));
+        let config = BucketConfig::from_values(&values(&pairs)).unwrap().unwrap();
+        assert_eq!(config.prefix(), Some("nets/drimtim"));
         let debug = format!("{config:?}");
         assert!(!debug.contains("fake-"), "{debug}");
     }
@@ -327,6 +384,8 @@ mod tests {
             (ENDPOINT, "account.example.com"),
             (ENDPOINT, "https://account.example.com/my-jars"),
             (NAME, "My_Jars"),
+            (PREFIX, "a/../b"),
+            (PREFIX, "drim tim"),
         ] {
             let mut pairs = full();
             pairs.retain(|(key, _)| *key != name);

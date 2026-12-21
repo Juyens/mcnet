@@ -90,12 +90,22 @@ fn process_environment() -> Values {
     values
 }
 
-/// The bucket of the `MCNET_BUCKET_*` variables, from the process
-/// environment or else the `.env`, with its name. `None` when there is
-/// none.
-fn open_bucket(network: &Network) -> anyhow::Result<Option<(BucketStore, String)>> {
+/// The settings of the bucket, from the process environment or else the
+/// `.env`. `None` when there is no bucket.
+fn read_bucket_config(network: &Network) -> anyhow::Result<Option<BucketConfig>> {
     let values = Values::load(network.env_file())?.overridden_by(&process_environment());
-    let Some(config) = BucketConfig::from_values(&values)? else {
+    Ok(BucketConfig::from_values(&values)?)
+}
+
+/// The settings of the bucket, for the commands that need one.
+fn bucket_config(network: &Network) -> anyhow::Result<BucketConfig> {
+    read_bucket_config(network)?.ok_or_else(no_bucket)
+}
+
+/// The bucket of the `MCNET_BUCKET_*` variables, with its name. `None` when
+/// there is none.
+fn open_bucket(network: &Network) -> anyhow::Result<Option<(BucketStore, String)>> {
+    let Some(config) = read_bucket_config(network)? else {
         return Ok(None);
     };
     let name = config.bucket().to_owned();
@@ -104,11 +114,13 @@ fn open_bucket(network: &Network) -> anyhow::Result<Option<(BucketStore, String)
 
 /// The bucket, for the commands that need one.
 fn require_bucket(network: &Network) -> anyhow::Result<(BucketStore, String)> {
-    open_bucket(network)?.ok_or_else(|| {
-        Error::invalid(
-            "no bucket is configured",
-            "set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env",
-        )
-        .into()
-    })
+    open_bucket(network)?.ok_or_else(no_bucket)
+}
+
+fn no_bucket() -> anyhow::Error {
+    Error::invalid(
+        "no bucket is configured",
+        "set MCNET_BUCKET_ENDPOINT, MCNET_BUCKET_NAME, MCNET_BUCKET_ACCESS_KEY_ID and MCNET_BUCKET_SECRET_ACCESS_KEY in the .env",
+    )
+    .into()
 }

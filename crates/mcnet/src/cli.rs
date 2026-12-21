@@ -102,7 +102,7 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// List, check or clean up the bucket
+    /// See, list or clean up the bucket
     #[command(subcommand)]
     Bucket(BucketCommand),
     /// Build servers for production from a network folder or a Git url
@@ -276,12 +276,11 @@ pub enum BucketCommand {
         #[command(flatten)]
         servers: ServerSelection,
     },
-    /// Check access to the bucket
-    Check {
-        /// Also upload, download and delete a test object
-        #[arg(long)]
-        write: bool,
-    },
+    /// Show the bucket, whether it can be read, written and cleaned up, and
+    /// what it holds
+    ///
+    /// Stores and deletes a small test object, unless --dry-run.
+    Status,
     /// Delete from the bucket what no server uses
     Prune {
         /// Keep what was uploaded more recently than this
@@ -368,7 +367,7 @@ impl Command {
             Command::Upload { .. } => "upload",
             Command::Fetch { .. } => "fetch",
             Command::Bucket(BucketCommand::List { .. }) => "bucket list",
-            Command::Bucket(BucketCommand::Check { .. }) => "bucket check",
+            Command::Bucket(BucketCommand::Status) => "bucket status",
             Command::Bucket(BucketCommand::Prune { .. }) => "bucket prune",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
