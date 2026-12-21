@@ -13,10 +13,10 @@ Commands:
   plugin    Add, update or remove the plugins of a server
   rules     Regenerate or explain the rules of a server
   run       Start a server with its secrets filled in from the .env
-  check     Check access to the jar bucket
-  upload    Upload the pinned jars the bucket does not have
-  fetch     Put in place the pinned files that are missing or changed
-  prune     Delete from the bucket the jars no server pins
+  check     Check access to the bucket
+  upload    Upload the pinned jars and bucket files the bucket does not have
+  fetch     Put in place the jars and bucket files that are missing or out of date
+  prune     Delete from the bucket what no server uses
   deploy    Build servers for production from a network folder or a Git url
   validate  Check the network without changing it
   upgrade   Replace this mcnet with the latest release

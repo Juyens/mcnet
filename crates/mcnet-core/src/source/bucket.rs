@@ -11,7 +11,7 @@ use s3::creds::Credentials;
 use s3::error::S3Error;
 use s3::region::Region;
 
-use super::{Object, Source, SourceError, Store, StoreError, jar_key};
+use super::{Kind, Object, Source, SourceError, Store, StoreError};
 use crate::Error;
 use crate::env::Values;
 use crate::model::{Pin, Sha256};
@@ -111,7 +111,8 @@ fn check_settings(endpoint: &str, bucket: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A [`Store`] in an S3-compatible bucket, with keys `jars/<sha256>.jar`.
+/// A [`Store`] in an S3-compatible bucket, with keys `jars/<sha256>.jar`
+/// and `files/<sha256>`.
 pub struct BucketStore {
     bucket: Box<Bucket>,
     config: BucketConfig,
@@ -174,6 +175,15 @@ impl BucketStore {
         self.redact(error)
     }
 
+    fn get(&self, kind: Kind, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        let key = kind.key(sha256);
+        match self.bucket.get_object(&key) {
+            Ok(response) => Ok(Some(response.into_bytes().to_vec())),
+            Err(S3Error::HttpFailWithBody(404, body)) if !body.contains("NoSuchBucket") => Ok(None),
+            Err(error) => Err(self.explain(&format!("download {key}"), &error)),
+        }
+    }
+
     fn redact(&self, mut error: SourceError) -> SourceError {
         for key in [&self.config.access_key, &self.config.secret_key] {
             error.message = error.message.replace(key.as_str(), "[key]");
@@ -195,36 +205,36 @@ impl Source for BucketStore {
     }
 
     fn fetch(&self, pin: &Pin) -> Result<Option<Vec<u8>>, SourceError> {
-        let key = jar_key(&pin.sha256);
-        match self.bucket.get_object(&key) {
-            Ok(response) => Ok(Some(response.into_bytes().to_vec())),
-            Err(S3Error::HttpFailWithBody(404, body)) if !body.contains("NoSuchBucket") => Ok(None),
-            Err(error) => Err(self.explain(&format!("download {key}"), &error)),
-        }
+        self.get(Kind::Jar, &pin.sha256)
+    }
+
+    fn fetch_file(&self, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        self.get(Kind::File, sha256)
     }
 }
 
 impl Store for BucketStore {
-    fn put(&self, sha256: &Sha256, bytes: &[u8]) -> Result<(), StoreError> {
-        let key = jar_key(sha256);
+    fn put(&self, kind: Kind, sha256: &Sha256, bytes: &[u8]) -> Result<(), StoreError> {
+        let key = kind.key(sha256);
         self.bucket
             .put_object(&key, bytes)
             .map(drop)
             .map_err(|error| self.explain(&format!("upload {key}"), &error))
     }
 
-    fn delete(&self, sha256: &Sha256) -> Result<(), StoreError> {
-        let key = jar_key(sha256);
+    fn delete(&self, kind: Kind, sha256: &Sha256) -> Result<(), StoreError> {
+        let key = kind.key(sha256);
         self.bucket
             .delete_object(&key)
             .map(drop)
             .map_err(|error| self.explain(&format!("delete {key}"), &error))
     }
 
-    fn list(&self) -> Result<Vec<Object>, StoreError> {
+    fn list(&self, kind: Kind) -> Result<Vec<Object>, StoreError> {
+        let (prefix, suffix) = kind.affixes();
         let pages = self
             .bucket
-            .list("jars/".to_owned(), None)
+            .list(prefix.to_owned(), None)
             .map_err(|error| self.explain("list the bucket", &error))?;
         Ok(pages
             .into_iter()
@@ -232,12 +242,12 @@ impl Store for BucketStore {
             .filter_map(|object| {
                 let sha256: Sha256 = object
                     .key
-                    .strip_prefix("jars/")?
-                    .strip_suffix(".jar")?
+                    .strip_prefix(prefix)?
+                    .strip_suffix(suffix)?
                     .parse()
                     .ok()?;
-                // Keys mcnet would not write are not its jars.
-                (jar_key(&sha256) == object.key).then(|| Object {
+                // Keys mcnet would not write are not its objects.
+                (kind.key(&sha256) == object.key).then(|| Object {
                     sha256,
                     size: object.size,
                     modified: parse_time(&object.last_modified),

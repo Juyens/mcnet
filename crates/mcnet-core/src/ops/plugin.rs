@@ -10,7 +10,9 @@ use super::{Answer, Confirm, Prompt, format_size, plural};
 use crate::Error;
 use crate::gitignore;
 use crate::jar::{read_descriptor, sha256};
-use crate::model::{FormatError, JarPath, Manifest, Plugin, PluginName, Server, ServerName, Text};
+use crate::model::{
+    BucketFiles, FormatError, JarPath, Manifest, Plugin, PluginName, Server, ServerName, Text,
+};
 use crate::network::{Network, Owner, Rules, Source, is_jar, is_reserved, layout, walk};
 use crate::plan::Plan;
 use crate::report::{Code, Item, Report};
@@ -314,6 +316,19 @@ pub fn remove(
         format!("{} {} from {file}", plugin.name, plugin.version),
     );
     plan.write(file, updated.to_json())?;
+    let mut stored = network.load_bucket_files(&name)?.files().clone();
+    let before = stored.len();
+    stored.retain(|path, _| {
+        rules
+            .first_match(path.as_str())
+            .is_none_or(|found| found.source.owner != owner)
+    });
+    if stored.len() != before {
+        plan.write(
+            layout::bucket_file(&name),
+            BucketFiles::new(stored).to_json(),
+        )?;
+    }
     let remaining = rules
         .sources()
         .iter()

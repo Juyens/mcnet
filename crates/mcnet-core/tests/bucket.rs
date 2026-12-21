@@ -15,7 +15,7 @@ use mcnet_core::ops::bucket::{
 use mcnet_core::ops::validate::{ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer};
 use mcnet_core::report::{Code, Level, Report};
-use mcnet_core::source::{MemoryStore, Source, SourceError, Store};
+use mcnet_core::source::{Kind, MemoryStore, Source, SourceError, Store};
 
 use common::{Fixture, hold_lock, items};
 
@@ -83,7 +83,9 @@ fn upload_sends_each_jar_once_and_skips_those_present() {
     let report = upload(&fixture.network, &store, &upload_request()).unwrap();
     assert!(report.ok());
     assert_eq!(changes(&report), 2);
-    assert!(store.contains(&sha256(PAPER)) && store.contains(&sha256(PLUGIN)));
+    assert!(
+        store.contains(Kind::Jar, &sha256(PAPER)) && store.contains(Kind::Jar, &sha256(PLUGIN))
+    );
 
     let report = upload(&fixture.network, &store, &upload_request()).unwrap();
     assert_eq!(changes(&report), 0);
@@ -151,12 +153,14 @@ fn upload_of_private_jars_leaves_out_those_with_a_url() {
     let report = upload(&fixture.network, &store, &request).unwrap();
     assert!(report.ok());
     assert_eq!(changes(&report), 1);
-    assert!(store.contains(&sha256(PLUGIN)) && !store.contains(&sha256(PAPER)));
+    assert!(
+        store.contains(Kind::Jar, &sha256(PLUGIN)) && !store.contains(Kind::Jar, &sha256(PAPER))
+    );
 
     // Another server pins the same jar without a url, so it needs the bucket.
     server(&fixture, "lobby", false);
     upload(&fixture.network, &store, &request).unwrap();
-    assert!(store.contains(&sha256(PAPER)));
+    assert!(store.contains(Kind::Jar, &sha256(PAPER)));
 }
 
 #[test]
@@ -202,8 +206,8 @@ impl Source for Fixed {
 
 fn filled_store() -> MemoryStore {
     let store = MemoryStore::new();
-    store.put(&sha256(PAPER), PAPER).unwrap();
-    store.put(&sha256(PLUGIN), PLUGIN).unwrap();
+    store.put(Kind::Jar, &sha256(PAPER), PAPER).unwrap();
+    store.put(Kind::Jar, &sha256(PLUGIN), PLUGIN).unwrap();
     store
 }
 
@@ -244,7 +248,7 @@ fn a_wrong_file_from_a_source_moves_on_to_the_next() {
     let fixture = fixture();
     delete(&fixture, "servers/survival/files/paper.jar");
     let wrong = MemoryStore::new();
-    wrong.insert_at(sha256(PAPER), b"other", SystemTime::now());
+    wrong.insert_at(Kind::Jar, sha256(PAPER), b"other", SystemTime::now());
     let right = Fixed(PAPER);
     let report = fetch(&fixture.network, &[&wrong, &right], &fetch_request()).unwrap();
     assert!(report.ok());
@@ -261,7 +265,7 @@ fn nothing_is_written_when_one_jar_cannot_be_obtained() {
     delete(&fixture, "servers/survival/files/paper.jar");
     delete(&fixture, "servers/survival/files/plugins/A.jar");
     let store = MemoryStore::new();
-    store.put(&sha256(PAPER), PAPER).unwrap();
+    store.put(Kind::Jar, &sha256(PAPER), PAPER).unwrap();
     let report = fetch(&fixture.network, &[&store], &fetch_request()).unwrap();
     assert!(!report.ok());
     let missing = items(&report, Level::Error, Code::JarMissing);
@@ -318,8 +322,8 @@ fn prune_request() -> PruneRequest {
 /// A store with the pinned jars, an old unused one and a new unused one.
 fn store_with_unused() -> MemoryStore {
     let store = filled_store();
-    store.insert_at(sha256(OLD), OLD, SystemTime::now() - 3 * DAY);
-    store.put(&sha256(b"new"), b"new").unwrap();
+    store.insert_at(Kind::Jar, sha256(OLD), OLD, SystemTime::now() - 3 * DAY);
+    store.put(Kind::Jar, &sha256(b"new"), b"new").unwrap();
     store
 }
 
@@ -336,7 +340,7 @@ fn prune_deletes_old_unused_jars_only() {
     .unwrap();
     assert!(report.ok());
     assert_eq!(changes(&report), 1);
-    assert!(!store.contains(&sha256(OLD)));
+    assert!(!store.contains(Kind::Jar, &sha256(OLD)));
     assert_eq!(store.len(), 3);
     assert_eq!(items(&report, Level::Info, Code::JarYoung).len(), 1);
 
@@ -450,7 +454,7 @@ fn validate_counts_jars_in_the_bucket_as_kept() {
         None
     );
 
-    store.delete(&sha256(PLUGIN)).unwrap();
+    store.delete(Kind::Jar, &sha256(PLUGIN)).unwrap();
     let report = validation(&fixture, false, Some(&store));
     assert_eq!(codes(&report).get("jar-no-url"), Some(&1));
     assert_eq!(codes(&report).get("jar-not-in-bucket"), None);
