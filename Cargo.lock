@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "mcnet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "mcnet-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "rust-s3",
