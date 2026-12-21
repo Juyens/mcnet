@@ -152,6 +152,8 @@ fn test_write(store: &dyn Store) -> Result<(), Error> {
     Ok(())
 }
 
+/// Each flag of the command is a separate switch.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct UploadRequest {
     /// One server, or every server when `None`.
@@ -161,6 +163,9 @@ pub struct UploadRequest {
     /// Leave out, with a warning, jars that are not on this machine,
     /// instead of uploading nothing.
     pub skip: bool,
+    /// Only jars pinned without a url, which cannot be downloaded from
+    /// anywhere else.
+    pub private_only: bool,
     pub dry_run: bool,
 }
 
@@ -188,6 +193,9 @@ pub fn upload(
     let mut skipped = false;
     let mut already = 0;
     for pin in &pins {
+        if request.private_only && pin.pin.url.is_some() {
+            continue;
+        }
         if !seen.insert(pin.pin.sha256.clone()) {
             continue;
         }
