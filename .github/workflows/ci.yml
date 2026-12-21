@@ -1,9 +1,10 @@
 name: CI
 
+# Every change enters through a pull request to develop, so it is checked
+# there once. The one to main carries the same commits.
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [develop]
 
 permissions:
   contents: read

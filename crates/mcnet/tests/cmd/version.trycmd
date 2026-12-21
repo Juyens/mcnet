@@ -2,10 +2,10 @@
 
 ```console
 $ mcnet version
-mcnet 0.3.0 ([..] [..])
+mcnet 0.3.1 ([..] [..])
 
 $ mcnet --version
-mcnet 0.3.0
+mcnet 0.3.1
 
 ```
 
@@ -21,11 +21,11 @@ $ mcnet version --json
   "data": {
     "arch": "[..]",
     "os": "[..]",
-    "version": "0.3.0"
+    "version": "0.3.1"
   }
 }
 
 $ mcnet --quiet --color never version
-mcnet 0.3.0 ([..] [..])
+mcnet 0.3.1 ([..] [..])
 
 ```

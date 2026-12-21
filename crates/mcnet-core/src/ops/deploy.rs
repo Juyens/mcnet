@@ -30,7 +30,7 @@ use crate::ops::run::fill;
 use crate::ops::stored::{State, StoredFiles};
 use crate::plan::write_file;
 use crate::report::{Code, Item, Report};
-use crate::source::{LocalSource, Source, obtain, obtain_file};
+use crate::source::{LocalSource, Source, obtain_files, obtain_pins};
 
 /// The folder of plugin jars, in a server folder.
 const PLUGINS: &str = "plugins";
@@ -647,8 +647,7 @@ fn plan_jars(
     let local = local_source(network, planned);
     let mut sources: Vec<&dyn Source> = vec![&local];
     sources.extend_from_slice(remote);
-    let mut jars = Jars::new();
-    let mut complete = true;
+    let mut wanted = Vec::new();
     for server in planned.iter_mut() {
         let name = server.server.name().clone();
         for pin in server.server.pins() {
@@ -657,35 +656,39 @@ fn plan_jars(
             if server.over && holds(&to_os_path(&server.target, &rel), &pin.sha256)? {
                 continue;
             }
-            server.jars.push((rel.clone(), pin.sha256.clone()));
-            if jars.contains_key(&pin.sha256) {
-                continue;
-            }
-            let obtained = obtain(&sources, &pin);
             let at = format!("{}/{rel}", layout::files_dir(&name));
-            if let Some(found) = obtained.found {
-                for problem in obtained.problems {
-                    report.push(
-                        Item::warning(Code::SourceFailed, problem)
-                            .server(name.clone())
-                            .path(at.clone()),
-                    );
-                }
-                jars.insert(pin.sha256.clone(), found);
-            } else {
-                complete = false;
-                let why = if obtained.problems.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", obtained.problems.join("; "))
-                };
-                report.push(
-                    Item::error(Code::JarMissing, format!("cannot get the pinned file{why}"))
-                        .server(name.clone())
-                        .path(at)
-                        .help("upload it from a machine that has it, or give the pin a url"),
-                );
+            server.jars.push((rel, pin.sha256.clone()));
+            wanted.push((name.clone(), at, pin));
+        }
+    }
+    let mut all = obtain_pins(&sources, wanted.iter().map(|(_, _, pin)| pin));
+    let mut jars = Jars::new();
+    let mut complete = true;
+    for (name, at, pin) in &wanted {
+        if jars.contains_key(&pin.sha256) {
+            continue;
+        }
+        let place = |item: Item| item.server(name.clone()).path(at.clone());
+        let obtained = all.get_mut(&pin.sha256).expect("every pin was asked for");
+        if let Some(found) = obtained.found.take() {
+            for problem in obtained.problems.drain(..) {
+                report.push(place(Item::warning(Code::SourceFailed, problem)));
             }
+            jars.insert(pin.sha256.clone(), found);
+        } else {
+            complete = false;
+            let why = if obtained.problems.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", obtained.problems.join("; "))
+            };
+            report.push(
+                place(Item::error(
+                    Code::JarMissing,
+                    format!("cannot get the pinned file{why}"),
+                ))
+                .help("upload it from a machine that has it, or give the pin a url"),
+            );
         }
     }
     Ok(complete.then_some(jars))
@@ -714,8 +717,7 @@ fn plan_stored(
     }
     let mut sources: Vec<&dyn Source> = vec![&local];
     sources.extend_from_slice(remote);
-    let mut found = Jars::new();
-    let mut complete = true;
+    let mut wanted = Vec::new();
     for (server, stored) in planned.iter_mut().zip(&servers) {
         report.extend(not_uploaded(stored));
         for file in stored.files() {
@@ -727,23 +729,26 @@ fn plan_stored(
                 continue;
             }
             server.stored.push((file.path.to_owned(), hash.clone()));
-            if found.contains_key(hash) {
-                continue;
+            wanted.push((stored, file.path, hash));
+        }
+    }
+    let mut all = obtain_files(&sources, wanted.iter().map(|(_, _, hash)| *hash));
+    let mut found = Jars::new();
+    let mut complete = true;
+    for (stored, path, hash) in wanted {
+        if found.contains_key(hash) {
+            continue;
+        }
+        let place = |item: Item| item.server(stored.server().clone()).path(stored.rel(path));
+        let obtained = all.get_mut(hash).expect("every file was asked for");
+        if let Some(bytes) = obtained.found.take() {
+            for problem in obtained.problems.drain(..) {
+                report.push(place(Item::warning(Code::SourceFailed, problem)));
             }
-            let obtained = obtain_file(&sources, hash);
-            let place = |item: Item| {
-                item.server(stored.server().clone())
-                    .path(stored.rel(file.path))
-            };
-            if let Some(bytes) = obtained.found {
-                for problem in obtained.problems {
-                    report.push(place(Item::warning(Code::SourceFailed, problem)));
-                }
-                found.insert(hash.clone(), bytes);
-            } else {
-                complete = false;
-                report.push(place(cannot_get_file(&obtained.problems)));
-            }
+            found.insert(hash.clone(), bytes);
+        } else {
+            complete = false;
+            report.push(place(cannot_get_file(&obtained.problems)));
         }
     }
     Ok(complete.then_some(found))

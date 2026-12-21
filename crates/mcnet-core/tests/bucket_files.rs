@@ -7,13 +7,14 @@ use std::time::{Duration, SystemTime};
 
 use mcnet_core::env::Values;
 use mcnet_core::jar::sha256;
+use mcnet_core::model::{Pin, Sha256};
 use mcnet_core::ops::bucket::{FetchRequest, PruneRequest, UploadRequest, fetch, prune, upload};
 use mcnet_core::ops::deploy::{Checkout, DeployRequest, deploy};
 use mcnet_core::ops::run::{RunRequest, run};
 use mcnet_core::ops::validate::{ValidateRequest, validate};
 use mcnet_core::ops::{Always, Answer, plugin, rules, server};
 use mcnet_core::report::{Code, Level, Report};
-use mcnet_core::source::{Kind, MemoryStore, Store};
+use mcnet_core::source::{Kind, MemoryStore, Object, Source, SourceError, Store};
 
 use common::{Fixture, items, plugin_jar, write};
 
@@ -281,6 +282,86 @@ fn prune_keeps_the_recorded_files() {
     assert!(!store.contains(Kind::Jar, &sha256(b"demon 1")));
     assert!(store.contains(Kind::File, &sha256(b"demon 1")));
     assert!(store.contains(Kind::File, &sha256(b"steve 1")));
+}
+
+/// A bucket that refuses one object.
+struct Refuses(MemoryStore, Sha256);
+
+impl Source for Refuses {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn fetch(&self, pin: &Pin) -> Result<Option<Vec<u8>>, SourceError> {
+        self.0.fetch(pin)
+    }
+}
+
+impl Store for Refuses {
+    fn put(&self, kind: Kind, sha256: &Sha256, bytes: &[u8]) -> Result<(), SourceError> {
+        if *sha256 == self.1 {
+            return Err(SourceError::new("refused"));
+        }
+        self.0.put(kind, sha256, bytes)
+    }
+
+    fn delete(&self, kind: Kind, sha256: &Sha256) -> Result<(), SourceError> {
+        self.0.delete(kind, sha256)
+    }
+
+    fn list(&self, kind: Kind) -> Result<Vec<Object>, SourceError> {
+        self.0.list(kind)
+    }
+}
+
+#[test]
+fn an_upload_that_stops_halfway_reports_what_it_sent() {
+    let author = author();
+    let store = Refuses(MemoryStore::new(), sha256(b"steve 1"));
+    let report = upload(&author.network, &store, &upload_request()).unwrap();
+    let errors = items(&report, Level::Error, Code::Failed);
+    assert_eq!(errors.len(), 1);
+    // The jar, and the other model unless the refusal came first.
+    let sent = report.count(Level::Change);
+    assert!((1..=2).contains(&sent), "{sent}");
+    assert_eq!(store.0.len(), sent);
+    assert!(!author.root().join(RECORD).exists());
+
+    // The next upload sends only what is left, and records everything.
+    let report = send(&author, &store.0);
+    assert!(report.ok());
+    assert_eq!(store.0.len(), 3);
+    assert!(author.root().join(RECORD).exists());
+}
+
+#[test]
+fn many_files_arrive_each_with_its_own_bytes() {
+    let (author, other, store) = (author(), machine(), MemoryStore::new());
+    let models = "servers/survival/files/plugins/Models/models";
+    for number in 0..200 {
+        // Every other one repeats the bytes of the one before.
+        let bytes = format!("model {}", number / 2);
+        author.write(&format!("{models}/{number:03}.bbmodel"), bytes);
+    }
+    let report = send(&author, &store);
+    assert!(report.ok());
+    // The jar, the two models of `author` and the hundred different ones.
+    assert_eq!(store.len(), 103);
+    let sent: Vec<_> = report
+        .items()
+        .iter()
+        .filter(|item| item.code == Code::Upload)
+        .filter_map(|item| item.path.clone())
+        .filter(|path| path.starts_with(models))
+        .collect();
+    assert!(sent.is_sorted(), "{sent:?}");
+
+    pull(&author, &other);
+    assert!(get(&other, &store).ok());
+    for number in 0..200 {
+        let rel = format!("{models}/{number:03}.bbmodel");
+        assert_eq!(other.read(&rel), format!("model {}", number / 2));
+    }
 }
 
 #[test]
