@@ -147,7 +147,9 @@ pub fn list(
             .map(|object| (object.sha256.clone(), object))
             .collect())
     };
+    let listing = crate::progress::task("Listing", "the bucket", None);
     let (stored_jars, stored_files) = (by_hash(Kind::Jar)?, by_hash(Kind::File)?);
+    drop(listing);
 
     let mut used = BTreeSet::new();
     let mut jars = Entries::default();

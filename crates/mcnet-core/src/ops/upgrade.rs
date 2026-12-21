@@ -127,7 +127,7 @@ impl Releases {
                 )
             })?;
         let bytes = self
-            .get(&asset.browser_download_url, MAX_PROGRAM)
+            .download_program(&asset.browser_download_url, &asset.name)
             .map_err(|error| {
                 Error::invalid(
                     format!("cannot download {}: {error}", asset.name),
@@ -141,6 +141,17 @@ impl Releases {
             ));
         }
         Ok(bytes)
+    }
+
+    fn download_program(&self, url: &str, name: &str) -> Result<Vec<u8>, String> {
+        let mut response = self.agent.get(url).call().map_err(|e| e.to_string())?;
+        let length = response.body().content_length();
+        let reader = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_PROGRAM)
+            .reader();
+        crate::progress::download(name, reader, length, MAX_PROGRAM).map_err(|e| e.to_string())
     }
 
     fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {

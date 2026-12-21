@@ -110,7 +110,14 @@ impl StoredFiles {
             return Ok(stored);
         }
         let files = layout::files_dir(name);
-        for file in walk(&network.path(&files))?.files {
+        let walked = walk(&network.path(&files))?.files;
+        let hashing = crate::progress::task(
+            "Reading",
+            format!("bucket files of {name}"),
+            Some(walked.len()),
+        );
+        for file in walked {
+            hashing.add(1);
             if !decided(&file.rel) {
                 continue;
             }

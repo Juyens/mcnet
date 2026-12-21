@@ -144,11 +144,9 @@ impl ModrinthResolver {
             .get(&file.url)
             .call()
             .map_err(|error| fail(format!("cannot download {}: {error}", file.url), None))?;
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_JAR)
-            .read_to_vec()
+        let length = response.body().content_length();
+        let reader = response.body_mut().with_config().limit(MAX_JAR).reader();
+        let bytes = crate::progress::download(&file.filename, reader, length, MAX_JAR)
             .map_err(|error| fail(format!("cannot download {}: {error}", file.url), None))?;
         if !sha512(&bytes).eq_ignore_ascii_case(&file.hashes.sha512) {
             return Err(fail(

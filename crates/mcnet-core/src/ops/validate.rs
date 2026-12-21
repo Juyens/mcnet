@@ -200,6 +200,7 @@ impl ServerChecks<'_> {
         report: &mut Report,
         variables: &mut BTreeMap<String, String>,
     ) -> Result<Option<Groups>, Error> {
+        let _checking = crate::progress::task("Checking", format!("server {}", self.name), None);
         let server_file = layout::server_file(self.name);
         let server = match self.network.load_server(self.name) {
             Ok(server) => server,
@@ -404,16 +405,17 @@ impl ServerChecks<'_> {
         let Some(urls) = self.urls.filter(|_| !with_url.is_empty()) else {
             return;
         };
-        let probes: Vec<(&Pin, Probe)> = transfer(Kind::File, &with_url, |pin| {
-            let url = pin.url.as_ref().expect("only pins with a url");
-            Ok::<_, std::convert::Infallible>(urls.probe(url.as_str()))
-        })
-        .into_iter()
-        .flatten()
-        .flatten()
-        .zip(&with_url)
-        .map(|(probe, pin)| (pin, probe))
-        .collect();
+        let probes: Vec<(&Pin, Probe)> =
+            transfer(Kind::File, ("Checking", "urls"), &with_url, |pin| {
+                let url = pin.url.as_ref().expect("only pins with a url");
+                Ok::<_, std::convert::Infallible>(urls.probe(url.as_str()))
+            })
+            .into_iter()
+            .flatten()
+            .flatten()
+            .zip(&with_url)
+            .map(|(probe, pin)| (pin, probe))
+            .collect();
         // With no connection every url fails for the same reason.
         if let [(_, Probe::Unreachable(why)), ..] = probes.as_slice()
             && probes

@@ -195,9 +195,14 @@ impl PaperMcResolver {
     }
 
     fn download(&self, file: &Download) -> Result<Vec<u8>, ResolveError> {
-        let bytes = self
-            .bytes(&file.url, MAX_JAR)
-            .map_err(|error| fail(format!("cannot download {}: {error}", file.url), None))?;
+        let failed = |error: &dyn std::fmt::Display| {
+            fail(format!("cannot download {}: {error}", file.url), None)
+        };
+        let mut response = self.agent.get(&file.url).call().map_err(|e| failed(&e))?;
+        let length = response.body().content_length();
+        let reader = response.body_mut().with_config().limit(MAX_JAR).reader();
+        let bytes = crate::progress::download(&file.name, reader, length, MAX_JAR)
+            .map_err(|e| failed(&e))?;
         if !sha256(&bytes)
             .as_str()
             .eq_ignore_ascii_case(&file.checksums.sha256)

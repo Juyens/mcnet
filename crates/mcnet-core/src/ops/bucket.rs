@@ -20,6 +20,7 @@ use crate::model::{Pin, ServerName, Sha256};
 use crate::network::{Network, layout};
 use crate::ops::rules::stale_gitignore;
 use crate::plan::{Plan, write_file};
+use crate::progress;
 use crate::report::{Code, Item, Report};
 use crate::source::{
     Kind, LocalSource, Object, Source, Store, obtain_files, obtain_pins, transfer,
@@ -190,7 +191,9 @@ pub fn check(
     request: &CheckRequest,
 ) -> Result<Report, Error> {
     let mut report = Report::new("bucket check").dry_run(request.dry_run);
+    let listing = progress::task("Listing", format!("bucket {bucket}"), None);
     let (jars, files) = (store.list(Kind::Jar)?, store.list(Kind::File)?);
+    drop(listing);
     let mut write = None;
     if request.write && !request.dry_run {
         test_write(store)?;
@@ -388,7 +391,7 @@ pub fn upload(
     }
     let mut uploaded = Vec::new();
     if !skipped || request.skip {
-        let sent = transfer(Kind::Jar, &wanted, |pin| {
+        let sent = transfer(Kind::Jar, ("Uploading", "jars"), &wanted, |pin| {
             if request.dry_run {
                 return Ok(());
             }
@@ -557,12 +560,17 @@ fn upload_files(
             }
         }
     }
-    let sent = transfer(Kind::File, &to_send, |(_, rel, hash)| {
-        if request.dry_run {
-            return Ok(());
-        }
-        send_file(network, store, rel, hash)
-    });
+    let sent = transfer(
+        Kind::File,
+        ("Uploading", "files"),
+        &to_send,
+        |(_, rel, hash)| {
+            if request.dry_run {
+                return Ok(());
+            }
+            send_file(network, store, rel, hash)
+        },
+    );
     let sent = to_send.iter().zip(sent).map(|((stored, rel, hash), sent)| {
         let change = Item::change(Code::Upload, rel.clone()).server(stored.server().clone());
         (*hash, change, sent)
@@ -948,6 +956,7 @@ pub fn prune(
     }
     let mut report = Report::new("bucket prune").dry_run(request.dry_run);
     let mut deleted = Vec::new();
+    let deleting = progress::task("Deleting", "files", Some(unused.len()));
     for (kind, object) in &unused {
         if !request.dry_run
             && let Err(error) = store.delete(*kind, &object.sha256)
@@ -955,6 +964,7 @@ pub fn prune(
             report.push(failed(error.message, error.help));
             break;
         }
+        deleting.add(1);
         deleted.push(object.sha256.clone());
         report.push(
             Item::change(Code::Delete, kind.key(&object.sha256)).message(describe(*kind, object)),
