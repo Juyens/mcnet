@@ -25,7 +25,8 @@ fn fixture() -> Fixture {
         &AddRequest {
             name: name("survival"),
             runtime: vec![runtime],
-            minecraft: None,
+            minecraft: Some("26.3".parse().unwrap()),
+            loader: None,
             from: None,
             dry_run: false,
         },

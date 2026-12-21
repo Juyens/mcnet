@@ -68,7 +68,7 @@ pub enum Command {
         /// The folder of the network [default: the current folder]
         folder: Option<PathBuf>,
     },
-    /// Add, import or remove servers
+    /// List, add, import or remove servers
     #[command(subcommand)]
     Server(ServerCommand),
     /// Add, update or remove the plugins of a server
@@ -141,26 +141,38 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum ServerCommand {
+    /// List the servers with their version, loader and number of plugins
+    List,
     /// Create a server with its runtime pinned and empty rules
+    #[command(
+        override_usage = "mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]",
+        after_help = "Example:\n  mcnet server add lobby --minecraft 26.3 --runtime paper.jar --loader paper"
+    )]
     Add {
         /// The server name
         name: ServerName,
-        /// Files the server needs to start, such as the server jar
-        #[arg(long, value_name = "FILE", required = true, num_args = 1..)]
-        runtime: Vec<PathBuf>,
-        /// The Minecraft version the server runs
-        #[arg(long, value_name = "VERSION")]
+        /// The Minecraft version the server runs; with --from, that of the
+        /// other server by default
+        #[arg(long, value_name = "VERSION", required_unless_present = "from")]
         minecraft: Option<Text>,
+        /// A file the server needs to start, such as the server jar; repeat it
+        /// for more
+        #[arg(long, value_name = "FILE", required = true)]
+        runtime: Vec<PathBuf>,
+        /// The software that loads the plugins, such as paper or velocity
+        #[arg(long, value_name = "LOADER")]
+        loader: Option<Text>,
         /// Copy another server's plugins, manifests and git files
         #[arg(long, value_name = "SERVER")]
         from: Option<ServerName>,
     },
     /// Adopt an existing server folder
+    #[command(override_usage = "mcnet server import <FOLDER> --runtime <FILE> [OPTIONS]")]
     Import {
         /// The folder of the server
         folder: PathBuf,
-        /// Files in the folder the server needs to start
-        #[arg(long, value_name = "FILE", required = true, num_args = 1..)]
+        /// A file in the folder the server needs to start; repeat it for more
+        #[arg(long, value_name = "FILE", required = true)]
         runtime: Vec<PathBuf>,
         /// The server name [default: the folder name]
         #[arg(long)]
@@ -168,6 +180,9 @@ pub enum ServerCommand {
         /// The Minecraft version the server runs
         #[arg(long, value_name = "VERSION")]
         minecraft: Option<Text>,
+        /// The software that loads the plugins, such as paper or velocity
+        #[arg(long, value_name = "LOADER")]
+        loader: Option<Text>,
     },
     /// Delete a server and its manifests, data included
     Remove {
@@ -220,7 +235,8 @@ pub struct PluginJar {
     /// The plugin version, for a jar whose descriptor has none
     #[arg(long, value_name = "VERSION")]
     pub version: Option<Text>,
-    /// The loader of a modrinth: source, such as paper or velocity
+    /// The loader of a modrinth: source, such as paper or velocity [default:
+    /// the server's]
     #[arg(long, value_name = "LOADER")]
     pub loader: Option<String>,
 }
@@ -332,6 +348,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::Init { .. } => "init",
+            Command::Server(ServerCommand::List) => "server list",
             Command::Server(ServerCommand::Add { .. }) => "server add",
             Command::Server(ServerCommand::Import { .. }) => "server import",
             Command::Server(ServerCommand::Remove { .. }) => "server remove",
@@ -393,22 +410,27 @@ mod tests {
     #[test]
     fn values_are_parsed_at_the_edge() {
         assert!(App::try_parse_from(["mcnet", "server", "remove", "Bad Name"]).is_err());
-        assert!(App::try_parse_from(["mcnet", "server", "add", "hub"]).is_err());
-        let app = App::try_parse_from([
-            "mcnet",
-            "server",
-            "add",
-            "hub",
-            "--runtime",
-            "a.jar",
-            "b.jar",
+        let add = |arguments: &[&str]| {
+            App::try_parse_from(["mcnet", "server", "add"].iter().chain(arguments))
+        };
+        assert!(add(&["hub"]).is_err());
+        assert!(add(&["hub", "--runtime", "a.jar"]).is_err());
+        assert!(add(&["hub", "--runtime", "a.jar", "--from", "lobby"]).is_ok());
+        // The name can also go last.
+        let app = add(&[
             "--minecraft",
             "26.3",
+            "--runtime",
+            "a.jar",
+            "--runtime",
+            "b.jar",
+            "hub",
         ])
         .unwrap();
-        let Command::Server(ServerCommand::Add { runtime, .. }) = app.command else {
+        let Command::Server(ServerCommand::Add { name, runtime, .. }) = app.command else {
             panic!("expected server add");
         };
+        assert_eq!(name.as_str(), "hub");
         assert_eq!(runtime.len(), 2);
     }
 

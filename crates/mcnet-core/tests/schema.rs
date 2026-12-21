@@ -137,6 +137,8 @@ fn schema_and_loader_agree_on_servers() {
         ("/serverVersion", Some(json!(2)), false),
         ("/minecraft", Some(Value::Null), false),
         ("/minecraft", Some(json!("")), false),
+        ("/loader", Some(json!("paper")), true),
+        ("/loader", Some(json!("")), false),
         ("/name", Some(json!("Survival")), false),
         ("/name", Some(json!("aux")), false),
         ("/name", Some(json!("a".repeat(33))), false),

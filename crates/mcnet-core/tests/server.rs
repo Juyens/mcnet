@@ -6,7 +6,9 @@ use mcnet_core::Error;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::{Manifest, Server, ServerName};
 use mcnet_core::network::layout;
-use mcnet_core::ops::server::{AddRequest, ImportRequest, RemoveRequest, add, import, remove};
+use mcnet_core::ops::server::{
+    AddRequest, ImportRequest, RemoveRequest, add, import, list, remove,
+};
 use mcnet_core::ops::{Always, Answer};
 use mcnet_core::report::{Code, Level};
 
@@ -23,6 +25,7 @@ fn add_request(fixture: &Fixture, server: &str) -> AddRequest {
         name: name(server),
         runtime: vec![runtime],
         minecraft: Some("26.3".parse().unwrap()),
+        loader: None,
         from: None,
         dry_run: false,
     }
@@ -200,6 +203,7 @@ fn import_adopts_a_server_folder() {
             runtime: vec!["paper.jar".into()],
             name: None,
             minecraft: None,
+            loader: None,
             dry_run: false,
         },
     )
@@ -254,6 +258,7 @@ fn import_refuses_what_it_cannot_identify() {
         runtime: vec!["paper.jar".into()],
         name: Some(name("lobby")),
         minecraft: None,
+        loader: None,
         dry_run: false,
     };
     let error = import(&fixture.network, &request).unwrap_err();
@@ -285,6 +290,7 @@ fn import_refuses_a_folder_that_overlaps_the_network() {
         runtime: vec![],
         name: Some(name("all")),
         minecraft: None,
+        loader: None,
         dry_run: false,
     };
     let error = import(&fixture.network, &request).unwrap_err();
@@ -398,4 +404,59 @@ fn remove_refuses_a_running_server() {
         "server survival is running: servers/survival/files/world/session.lock is locked"
     );
     assert!(fixture.exists("servers/survival/server.json"));
+}
+
+#[test]
+fn a_new_server_needs_a_version_but_not_a_loader() {
+    let fixture = Fixture::new();
+    let mut request = add_request(&fixture, "survival");
+    request.minecraft = None;
+    let error = add(&fixture.network, &request).unwrap_err();
+    assert_eq!(error.to_string(), "the Minecraft version is missing");
+    assert!(!fixture.exists("servers/survival"));
+
+    let mut request = add_request(&fixture, "survival");
+    request.loader = Some("paper".parse().unwrap());
+    add(&fixture.network, &request).unwrap();
+    // A copy takes both from the other server.
+    let mut request = add_request(&fixture, "events");
+    request.from = Some(name("survival"));
+    request.minecraft = None;
+    add(&fixture.network, &request).unwrap();
+    add(&fixture.network, &add_request(&fixture, "creative")).unwrap();
+
+    let (report, servers) = list(&fixture.network).unwrap();
+    assert!(report.ok());
+    let shown: Vec<_> = servers
+        .iter()
+        .map(|server| {
+            let text =
+                |value: &Option<mcnet_core::model::Text>| value.as_ref().map(ToString::to_string);
+            (
+                server.name.to_string(),
+                text(&server.minecraft),
+                text(&server.loader),
+            )
+        })
+        .collect();
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        shown,
+        [
+            ("creative".to_owned(), some("26.3"), None),
+            ("events".to_owned(), some("26.3"), some("paper")),
+            ("survival".to_owned(), some("26.3"), some("paper")),
+        ]
+    );
+}
+
+#[test]
+fn a_broken_server_does_not_hide_the_others() {
+    let fixture = Fixture::new();
+    add(&fixture.network, &add_request(&fixture, "survival")).unwrap();
+    fixture.write("servers/broken/server.json", "{");
+    let (report, servers) = list(&fixture.network).unwrap();
+    assert_eq!(servers.len(), 1);
+    let broken = items(&report, Level::Error, Code::InvalidFile);
+    assert_eq!(broken[0].path.as_deref(), Some("servers/broken/"));
 }

@@ -35,6 +35,7 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | Command | What it does |
 |---|---|
 | `init [folder]` | Creates the folders and files of a new network. |
+| `server list` | Lists the servers with their version, loader and number of plugins. |
 | `server add <name>` | Creates a server with its runtime pinned and empty rules. |
 | `server import <folder>` | Copies an existing server folder in and pins its jars. |
 | `server remove <name>` | Deletes a server and its manifests, after confirmation. |

@@ -26,8 +26,8 @@ pub struct Server {
     #[serde(rename = "serverVersion")]
     version: FormatVersion,
     name: ServerName,
-    /// Minecraft version the server runs. Leave it out for a proxy, which
-    /// serves several.
+    /// Minecraft version the server runs. For a proxy, the one of the
+    /// servers behind it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35,6 +35,15 @@ pub struct Server {
     )]
     #[schemars(with = "Text")]
     minecraft: Option<Text>,
+    /// Software that loads the plugins, with the name Modrinth gives it, such
+    /// as paper or velocity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[schemars(with = "Text")]
+    loader: Option<Text>,
     /// Pinned files the server needs to start that are not plugins. Can be
     /// empty.
     runtime: Vec<Pin>,
@@ -108,6 +117,7 @@ impl Server {
             version: FormatVersion,
             name,
             minecraft,
+            loader: None,
             runtime,
             plugins,
         };
@@ -140,6 +150,17 @@ impl Server {
 
     pub fn minecraft(&self) -> Option<&Text> {
         self.minecraft.as_ref()
+    }
+
+    pub fn loader(&self) -> Option<&Text> {
+        self.loader.as_ref()
+    }
+
+    /// The same server with another loader.
+    #[must_use]
+    pub fn with_loader(mut self, loader: Option<Text>) -> Self {
+        self.loader = loader;
+        self
     }
 
     pub fn runtime(&self) -> &[Pin] {
@@ -248,8 +269,11 @@ mod tests {
             r#"{{ "serverVersion": 1, "name": "proxy", "runtime": [{{ "path": "velocity.jar", "sha256": "{HASH}" }}], "plugins": [] }}"#
         );
         let server = Server::from_json(&minimal).unwrap();
-        assert!(server.minecraft().is_none());
+        assert!(server.minecraft().is_none() && server.loader().is_none());
         assert!(!server.to_json().contains("minecraft"));
+        assert!(!server.to_json().contains("loader"));
+        let velocity = server.with_loader(Some("velocity".parse().unwrap()));
+        assert_eq!(Server::from_json(&velocity.to_json()).unwrap(), velocity);
         let null = minimal.replace(r#""plugins""#, r#""minecraft": null, "plugins""#);
         assert!(Server::from_json(&null).is_err());
     }

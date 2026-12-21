@@ -26,6 +26,7 @@ fn fixture() -> Fixture {
             name: "survival".parse().unwrap(),
             runtime: vec![runtime],
             minecraft: Some("26.3".parse().unwrap()),
+            loader: None,
             from: None,
             dry_run: false,
         },

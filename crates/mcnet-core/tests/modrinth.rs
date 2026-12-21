@@ -95,6 +95,7 @@ fn without_a_version_the_newest_release_for_the_game_wins() {
     let stub = modrinth();
     let context = ResolveContext {
         minecraft: Some("26.3".parse::<Text>().unwrap()),
+        loader: None,
     };
     let jar = ModrinthResolver::with_api(mr::api(&stub))
         .resolve("luckperms", &paper(), &context)
@@ -137,6 +138,15 @@ fn what_cannot_be_resolved_says_why() {
         .resolve("luckperms@5.5.95", &Options::new(), &context)
         .unwrap_err();
     assert_eq!(no_loader.message, "needs --loader");
+    let context = ResolveContext {
+        minecraft: None,
+        loader: Some("paper".parse().unwrap()),
+    };
+    assert!(
+        resolver
+            .resolve("luckperms", &Options::new(), &context)
+            .is_ok()
+    );
     let wrong = Options::from([("loader".to_owned(), "papre".to_owned())]);
     let unknown = resolver
         .resolve("luckperms@5.5.95", &wrong, &context)
@@ -263,6 +273,7 @@ fn fixture() -> Fixture {
             name: "survival".parse().unwrap(),
             runtime: vec![runtime],
             minecraft: Some("26.3".parse().unwrap()),
+            loader: None,
             from: None,
             dry_run: false,
         },

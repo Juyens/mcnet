@@ -563,6 +563,7 @@ fn a_copied_server_fetches_the_files_from_this_machine() {
             name: "events".parse().unwrap(),
             runtime: vec![runtime],
             minecraft: None,
+            loader: None,
             from: Some("survival".parse().unwrap()),
             dry_run: false,
         },

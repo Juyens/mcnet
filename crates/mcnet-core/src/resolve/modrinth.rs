@@ -185,14 +185,18 @@ impl Resolver for ModrinthResolver {
                 Some("write it as modrinth:<project>@<version>".to_owned()),
             ));
         }
-        let Some(loader) = options.get(LOADER) else {
+        let own = context.loader.as_ref().map(crate::model::Text::as_str);
+        let Some(loader) = options.get(LOADER).map(String::as_str).or(own) else {
             return Err(fail(
                 "needs --loader",
-                Some("pass the server's loader, such as --loader paper".to_owned()),
+                Some(
+                    "pass --loader, such as --loader paper, or set \"loader\" in the server.json"
+                        .to_owned(),
+                ),
             ));
         };
         let loaders = self.loaders()?;
-        if !loaders.iter().any(|known| &known.name == loader) {
+        if !loaders.iter().any(|known| known.name == loader) {
             return Err(unknown_loader(loader, &loaders));
         }
         let version = if let Some(wanted) = wanted {

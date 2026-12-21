@@ -7,8 +7,12 @@
     "$schema": {
       "$ref": "#/$defs/Text"
     },
+    "loader": {
+      "description": "Software that loads the plugins, with the name Modrinth gives it, such as paper or velocity.",
+      "$ref": "#/$defs/Text"
+    },
     "minecraft": {
-      "description": "Minecraft version the server runs. Leave it out for a proxy, which serves several.",
+      "description": "Minecraft version the server runs. For a proxy, the one of the servers behind it.",
       "$ref": "#/$defs/Text"
     },
     "name": {

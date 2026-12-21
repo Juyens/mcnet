@@ -102,7 +102,15 @@ fn a_plugin_goes_through_add_update_and_remove() {
     assert_eq!(
         mcnet(
             &root,
-            &["server", "add", "lobby", "--runtime", &path("paper.jar")]
+            &[
+                "server",
+                "add",
+                "lobby",
+                "--minecraft",
+                "26.3",
+                "--runtime",
+                &path("paper.jar")
+            ]
         )
         .0,
         0
@@ -194,7 +202,15 @@ fn a_plugin_comes_from_modrinth_and_keeps_its_url() {
     let local = temp.path().join("LP-1.jar");
     let local = local.to_str().unwrap();
     for server in ["lobby", "survival"] {
-        let args = ["server", "add", server, "--runtime", runtime];
+        let args = [
+            "server",
+            "add",
+            server,
+            "--minecraft",
+            "26.3",
+            "--runtime",
+            runtime,
+        ];
         assert_eq!(mcnet(&root, &args).0, 0);
     }
     let url = format!("{}/files/LP-1.jar", stub.url);
@@ -263,6 +279,8 @@ fn run_fills_in_secrets_and_passes_the_exit_code_through() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -349,6 +367,8 @@ fn jars_go_to_the_bucket_and_come_back() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -452,6 +472,8 @@ fn bucket_files_travel_between_clones() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];
@@ -524,6 +546,8 @@ fn deploy_builds_a_server_with_production_values() {
         "server",
         "add",
         "lobby",
+        "--minecraft",
+        "26.3",
         "--runtime",
         runtime.to_str().unwrap(),
     ];

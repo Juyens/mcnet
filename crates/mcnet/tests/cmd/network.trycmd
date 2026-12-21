@@ -146,7 +146,7 @@ error: removing plugin LuckPerms needs confirmation
 $ mcnet plugin add modrinth:luckperms --server survival --dry-run
 ? 1
 error: modrinth: needs --loader
-   = help: pass the server's loader, such as --loader paper
+   = help: pass --loader, such as --loader paper, or set "loader" in the server.json
 
 
 $ mcnet plugin add hangar:luckperms --server survival --dry-run
@@ -247,6 +247,19 @@ $ mcnet --network missing validate
 error: [CWD]/missing is not inside a network
    = help: run mcnet init to create a network, or pass --network <folder>
 
+
+$ mcnet server list
+NAME      MINECRAFT  LOADER   PLUGINS
+survival  26.3       not set  1
+
+$ mcnet server add --runtime paper.jar lobby
+? 2
+error: the following required arguments were not provided:
+  --minecraft <VERSION>
+
+Usage: mcnet server add <NAME> --minecraft <VERSION> --runtime <FILE> [OPTIONS]
+
+For more information, try '--help'.
 
 $ mcnet validate --server hub
 ? 1

@@ -453,6 +453,7 @@ fn fetch(
             }
             let context = ResolveContext {
                 minecraft: server.minecraft().cloned(),
+                loader: server.loader().cloned(),
             };
             let jar = resolver
                 .resolve(spec, options, &context)

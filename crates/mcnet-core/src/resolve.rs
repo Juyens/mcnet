@@ -22,6 +22,8 @@ pub type Options = BTreeMap<String, String>;
 pub struct ResolveContext {
     /// The Minecraft version of the server, when it has one.
     pub minecraft: Option<Text>,
+    /// The loader of the server, for when no option names another.
+    pub loader: Option<Text>,
 }
 
 /// A downloaded jar.
