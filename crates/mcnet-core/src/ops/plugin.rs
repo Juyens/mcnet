@@ -1,4 +1,4 @@
-//! `mcnet plugin add`, `plugin update` and `plugin remove`.
+//! `mcnet plugin list`, `plugin add`, `plugin update` and `plugin remove`.
 //!
 //! A plugin is a pinned jar in `files/plugins/` plus its manifest. The
 //! files a plugin owns are the ones whose first matching rule is in its
@@ -6,20 +6,76 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use super::{Answer, Confirm, Prompt, format_size, plural};
 use crate::Error;
 use crate::gitignore;
 use crate::jar::{read_descriptor, sha256};
 use crate::model::{
-    BucketFiles, FormatError, JarPath, Manifest, Plugin, PluginName, Server, ServerName, Text,
+    BucketFiles, FormatError, JarPath, Manifest, Plugin, PluginName, Server, ServerName, Text, Url,
 };
-use crate::network::{Network, Owner, Rules, Source, is_jar, is_reserved, layout, walk};
+use crate::network::{
+    Network, Owner, Rules, Source, describe as describe_error, is_jar, is_reserved, layout, walk,
+};
 use crate::plan::Plan;
 use crate::report::{Code, Item, Report};
 use crate::resolve::{JarSource, Options, ResolveContext, ResolveError, Resolved, Resolvers};
 
 /// The folder of plugin jars, relative to `files/`.
 const PLUGINS: &str = "plugins";
+
+/// A plugin of `plugin list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub server: ServerName,
+    pub name: PluginName,
+    pub version: Text,
+    /// Relative to `files/`.
+    pub path: JarPath,
+    /// Where anyone can download it. Without it, the jar is in the bucket or
+    /// only on this machine.
+    pub url: Option<Url>,
+}
+
+/// Lists the plugins of one server, or of every server, by name. A server
+/// that cannot be read is an error item, and the others are still listed.
+pub fn list(
+    network: &Network,
+    server: Option<&ServerName>,
+) -> Result<(Report, Vec<Listed>), Error> {
+    let mut report = Report::new("plugin list");
+    let mut plugins = Vec::new();
+    for name in network.select(server)? {
+        let loaded = match network.load_server(&name) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let message = describe_error(&error, network.root());
+                let item = Item::error(Code::InvalidFile, message)
+                    .server(name.clone())
+                    .path(layout::server_file(&name));
+                report.push(match error.help() {
+                    Some(help) => item.help(help),
+                    None => item,
+                });
+                continue;
+            }
+        };
+        let mut own: Vec<_> = loaded.plugins().iter().collect();
+        own.sort_by_key(|plugin| plugin.name.as_str().to_lowercase());
+        plugins.extend(own.into_iter().map(|plugin| Listed {
+            server: name.clone(),
+            name: plugin.name.clone(),
+            version: plugin.version.clone(),
+            path: plugin.path.clone(),
+            url: plugin.url.clone(),
+        }));
+    }
+    report
+        .set_data(&serde_json::json!({ "plugins": plugins }))
+        .expect("plugins always serialize");
+    Ok((report, plugins))
+}
 
 #[derive(Debug, Clone)]
 pub struct AddRequest {

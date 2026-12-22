@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mcnet_core::model::{PluginName, ServerName, Text};
+use mcnet_core::model::{PluginName, RelPath, ServerName, Text};
 use mcnet_core::report::Topic;
 
 /// Describe a Minecraft server network in Git and deploy it
@@ -68,10 +68,10 @@ pub enum Command {
         /// The folder of the network [default: the current folder]
         folder: Option<PathBuf>,
     },
-    /// List, add, import or remove servers
+    /// List, add, import, update or remove servers
     #[command(subcommand)]
     Server(ServerCommand),
-    /// Add, update or remove the plugins of a server
+    /// List, add, update or remove the plugins of a server
     #[command(subcommand)]
     Plugin(PluginCommand),
     /// Regenerate or explain the rules of a server
@@ -171,7 +171,9 @@ pub enum ServerCommand {
         from: Option<ServerName>,
     },
     /// Adopt an existing server folder
-    #[command(override_usage = "mcnet server import <FOLDER> --runtime <FILE> [OPTIONS]")]
+    #[command(
+        override_usage = "mcnet server import <FOLDER> --minecraft <VERSION> --runtime <FILE> [OPTIONS]\n       mcnet server import <FOLDER> --proxy --runtime <FILE> [OPTIONS]"
+    )]
     Import {
         /// The folder of the server
         folder: PathBuf,
@@ -182,11 +184,31 @@ pub enum ServerCommand {
         #[arg(long)]
         name: Option<ServerName>,
         /// The Minecraft version the server runs
-        #[arg(long, value_name = "VERSION")]
+        #[arg(long, value_name = "VERSION", required_unless_present = "proxy")]
         minecraft: Option<Text>,
         /// Import it as a proxy, which has no Minecraft version
         #[arg(long, conflicts_with = "minecraft")]
         proxy: bool,
+        /// The software that loads the plugins, such as paper or velocity
+        #[arg(long, value_name = "LOADER")]
+        loader: Option<Text>,
+    },
+    /// Change the server jar, the Minecraft version or the loader of a server
+    #[command(
+        after_help = "Examples:\n  mcnet server update survival --minecraft 26.3 --runtime papermc:paper\n  mcnet server update survival --loader paper"
+    )]
+    Update {
+        /// The server name
+        name: ServerName,
+        /// The new server jar, or papermc:<project>[@<version>] to download it
+        #[arg(long, value_name = "FILE")]
+        runtime: Option<String>,
+        /// The startup file it replaces, when the server has several
+        #[arg(long, value_name = "FILE", requires = "runtime")]
+        replace: Option<RelPath>,
+        /// The Minecraft version the server runs from now on
+        #[arg(long, value_name = "VERSION")]
+        minecraft: Option<Text>,
         /// The software that loads the plugins, such as paper or velocity
         #[arg(long, value_name = "LOADER")]
         loader: Option<Text>,
@@ -203,6 +225,11 @@ pub enum ServerCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
+    /// List the plugins with their version and where they are downloaded from
+    List {
+        #[command(flatten)]
+        servers: ServerSelection,
+    },
     /// Pin a plugin jar, with an empty manifest
     Add {
         #[command(flatten)]
@@ -357,7 +384,9 @@ impl Command {
             Command::Server(ServerCommand::List) => "server list",
             Command::Server(ServerCommand::Add { .. }) => "server add",
             Command::Server(ServerCommand::Import { .. }) => "server import",
+            Command::Server(ServerCommand::Update { .. }) => "server update",
             Command::Server(ServerCommand::Remove { .. }) => "server remove",
+            Command::Plugin(PluginCommand::List { .. }) => "plugin list",
             Command::Plugin(PluginCommand::Add { .. }) => "plugin add",
             Command::Plugin(PluginCommand::Update { .. }) => "plugin update",
             Command::Plugin(PluginCommand::Remove { .. }) => "plugin remove",

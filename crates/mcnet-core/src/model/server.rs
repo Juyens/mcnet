@@ -201,6 +201,20 @@ impl Server {
         &self.plugins
     }
 
+    /// The same server with other startup files, checked again.
+    pub fn with_runtime(mut self, runtime: Vec<Pin>) -> Result<Self, FormatError> {
+        self.runtime = runtime;
+        self.check()?;
+        Ok(self)
+    }
+
+    /// The same server with another Minecraft version, checked again.
+    pub fn with_minecraft(mut self, minecraft: Option<Text>) -> Result<Self, FormatError> {
+        self.minecraft = minecraft;
+        self.check()?;
+        Ok(self)
+    }
+
     /// The same server with other plugins, checked again.
     pub fn with_plugins(mut self, plugins: Vec<Plugin>) -> Result<Self, FormatError> {
         self.plugins = plugins;

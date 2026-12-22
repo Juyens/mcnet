@@ -24,7 +24,7 @@ releases.
 
 ```sh
 mcnet init my-network; cd my-network
-mcnet server import ../old-survival --runtime paper.jar
+mcnet server import ../old-survival --minecraft 26.3 --runtime paper.jar
 mcnet validate   # then add rules in manifests/ and run: mcnet rules sync
 mcnet run --server old-survival -- java -jar paper.jar nogui
 mcnet deploy . --server old-survival --to /srv/minecraft
@@ -38,7 +38,9 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `server list` | Lists the servers with their version, loader and number of plugins. |
 | `server add <name>` | Creates a server, or a proxy with `--proxy`. `--runtime papermc:paper` downloads its jar. |
 | `server import <folder>` | Copies an existing server folder in and pins its jars. |
+| `server update <name>` | Changes the server jar, the Minecraft version or the loader. |
 | `server remove <name>` | Deletes a server and its manifests, after confirmation. |
+| `plugin list` | Lists the plugins with their version and where they are downloaded from. |
 | `plugin add <jar>` | Pins a plugin jar, from a file or Modrinth, with an empty manifest. |
 | `plugin update <jar>` | Replaces a plugin's jar; its manifest stays. |
 | `plugin remove <name>` | Removes a plugin and the files its rules own, after confirmation. |

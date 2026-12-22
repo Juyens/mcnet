@@ -23,6 +23,8 @@ MCNET_BUCKET_NAME=
 MCNET_BUCKET_ACCESS_KEY_ID=
 MCNET_BUCKET_SECRET_ACCESS_KEY=
 MCNET_BUCKET_REGION=
+# Only when several networks share the bucket: a folder for this one
+MCNET_BUCKET_PREFIX=
 
 # Add the variable names declared in your manifests, with empty values.
 ";

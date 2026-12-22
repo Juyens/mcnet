@@ -5,7 +5,9 @@ mod common;
 use mcnet_core::Error;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::{Manifest, Server, Url};
-use mcnet_core::ops::plugin::{AddRequest, RemoveRequest, UpdateRequest, add, remove, update};
+use mcnet_core::ops::plugin::{
+    AddRequest, RemoveRequest, UpdateRequest, add, list, remove, update,
+};
 use mcnet_core::ops::server;
 use mcnet_core::ops::{Always, Answer};
 use mcnet_core::report::{Code, Level, Report};
@@ -726,4 +728,26 @@ fn plugin_commands_refuse_a_running_server() {
     )
     .unwrap_err();
     assert_eq!(error.to_string(), running);
+}
+
+#[test]
+fn list_gives_the_plugins_by_name_and_skips_a_broken_server() {
+    let fixture = fixture();
+    for name in ["vault", "LuckPerms"] {
+        let source = download(&fixture, &format!("{name}.jar"), &plugin_jar(name, "1"));
+        add(&fixture.network, &add_request(source), &Resolvers::new()).unwrap();
+    }
+    let survival = "survival".parse().unwrap();
+    let (report, plugins) = list(&fixture.network, Some(&survival)).unwrap();
+    assert!(report.ok());
+    let names: Vec<_> = plugins.iter().map(|plugin| plugin.name.as_str()).collect();
+    assert_eq!(names, ["LuckPerms", "vault"]);
+    assert_eq!(plugins[0].url, None);
+    assert_eq!(report.data()["plugins"][1]["path"], "plugins/vault.jar");
+
+    fixture.write("servers/broken/server.json", "{");
+    let (report, plugins) = list(&fixture.network, None).unwrap();
+    assert_eq!(plugins.len(), 2);
+    assert_eq!(items(&report, Level::Error, Code::InvalidFile).len(), 1);
+    assert!(list(&fixture.network, Some(&"hub".parse().unwrap())).is_err());
 }

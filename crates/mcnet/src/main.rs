@@ -7,6 +7,7 @@ mod notice;
 mod progress;
 mod prompt;
 mod render;
+mod table;
 
 use std::process::ExitCode;
 

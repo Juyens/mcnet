@@ -16,11 +16,12 @@ use crate::gitignore;
 use crate::jar::{read_descriptor, sha256_file};
 use crate::model::{Destination, Pin, Secret, Server, ServerName, Sha256};
 use crate::network::{
-    MANIFESTS, Match, Network, Owner, Rules, SERVERS, Source, WalkedFile, describe, folders,
-    is_jar, is_reserved, layout, walk,
+    MANIFESTS, Match, Network, Owner, Rules, SCHEMA, SERVERS, Source, WalkedFile, describe,
+    folders, is_jar, is_reserved, layout, walk,
 };
 use crate::ops::stored::{State, StoredFiles};
 use crate::report::{Code, Item, Report, Topic};
+use crate::schema;
 use crate::secrets::{lookup, placeholder, scan};
 use crate::source::{Kind, Probe, SourceError, Store, UrlSource, transfer};
 
@@ -119,6 +120,7 @@ pub fn validate(
         if topics.contains(&Topic::Git) {
             on(&mut report, Topic::Git, |report| {
                 root_gitignore(network, report);
+                stale_schemas(network, report);
                 Ok(())
             })?;
         }
@@ -1015,6 +1017,27 @@ fn root_gitignore(network: &Network, report: &mut Report) {
                 missing.join(" and ")
             )),
         );
+    }
+}
+
+/// Editors check `server.json` and the manifests with the schemas of the
+/// network, which only `init` refreshes.
+fn stale_schemas(network: &Network, report: &mut Report) {
+    for (name, text) in schema::files() {
+        let rel = format!("{SCHEMA}/{name}");
+        let current = std::fs::read_to_string(network.path(&rel))
+            .is_ok_and(|found| found.replace("\r\n", "\n") == text);
+        if !current {
+            let version = env!("CARGO_PKG_VERSION");
+            report.push(
+                Item::warning(
+                    Code::SchemaStale,
+                    format!("it is not the schema of mcnet {version}"),
+                )
+                .path(rel)
+                .help("run mcnet init, or mcnet upgrade if somebody else has a newer mcnet"),
+            );
+        }
     }
 }
 

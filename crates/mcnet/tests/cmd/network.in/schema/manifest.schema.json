@@ -43,6 +43,11 @@
           "description": "Belongs to the running server: worlds, logs, plugin data.",
           "type": "string",
           "const": "ignore"
+        },
+        {
+          "description": "Part of the server's description, kept in the bucket and out of Git, such as purchased models. mcnet upload records its hashes in bucket.json.",
+          "type": "string",
+          "const": "bucket"
         }
       ]
     },

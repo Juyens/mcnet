@@ -1,8 +1,13 @@
-//! `mcnet server list`, `server add`, `server import` and `server remove`.
+//! `mcnet server list`, `server add`, `server import`, `server update` and
+//! `server remove`.
+
+mod update;
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+
+pub use update::{UpdateRequest, update};
 
 use super::plugin::resolve;
 use super::{Answer, Confirm, Prompt, format_size, plural};
@@ -98,7 +103,7 @@ pub fn add(
         .as_ref()
         .map(|from| network.load_server(from))
         .transpose()?;
-    let platform = Platform::of(request, other.as_ref())?;
+    let platform = Platform::of(request.minecraft.as_ref(), request.proxy, other.as_ref())?;
     let files = layout::files_dir(name);
     let mut plan = Plan::new(network.root());
 
@@ -112,20 +117,11 @@ pub fn add(
                 pin
             }
             JarSource::Resolve { scheme, spec } => {
-                let context = ResolveContext {
-                    minecraft: platform.minecraft.clone(),
-                    loader: None,
-                };
-                let jar = resolve(scheme, spec, &Options::new(), &context, resolvers)?;
-                resolved_loader = resolved_loader.or(jar.loader);
-                let pin = Pin {
-                    path: file_name(Path::new(&jar.file_name))?,
-                    version: jar.version,
-                    sha256: sha256(&jar.bytes),
-                    url: jar.url,
-                };
+                let minecraft = platform.minecraft.as_ref();
+                let (pin, bytes, loader) = download(scheme, spec, minecraft, resolvers)?;
+                resolved_loader = resolved_loader.or(loader);
                 let rel = format!("{files}/{}", pin.path);
-                plan.copy_bytes(rel.clone(), jar.bytes, format!("{rel} from {source}"))?;
+                plan.copy_bytes(rel.clone(), bytes, format!("{rel} from {source}"))?;
                 pin
             }
         };
@@ -166,6 +162,28 @@ pub fn add(
     Ok(report)
 }
 
+/// Downloads a startup file with the resolver of `scheme`: its pin, its
+/// bytes and the loader it is.
+fn download(
+    scheme: &str,
+    spec: &str,
+    minecraft: Option<&Text>,
+    resolvers: &Resolvers,
+) -> Result<(Pin, Vec<u8>, Option<Text>), Error> {
+    let context = ResolveContext {
+        minecraft: minecraft.cloned(),
+        loader: None,
+    };
+    let jar = resolve(scheme, spec, &Options::new(), &context, resolvers)?;
+    let pin = Pin {
+        path: file_name(Path::new(&jar.file_name))?,
+        version: jar.version,
+        sha256: sha256(&jar.bytes),
+        url: jar.url,
+    };
+    Ok((pin, jar.bytes, jar.loader))
+}
+
 /// What a new server is: one with a Minecraft version, or a proxy.
 struct Platform {
     minecraft: Option<Text>,
@@ -173,9 +191,9 @@ struct Platform {
 }
 
 impl Platform {
-    /// What the request says, or else what `other`, the server it copies, is.
-    fn of(request: &AddRequest, other: Option<&Server>) -> Result<Self, Error> {
-        let (minecraft, proxy) = match (&request.minecraft, request.proxy, other) {
+    /// What was asked for, or else what `other`, the server it copies, is.
+    fn of(minecraft: Option<&Text>, proxy: bool, other: Option<&Server>) -> Result<Self, Error> {
+        let (minecraft, proxy) = match (minecraft, proxy, other) {
             (Some(_), true, _) => {
                 return Err(Error::invalid(
                     "a proxy has no Minecraft version",
@@ -183,7 +201,7 @@ impl Platform {
                 ));
             }
             (None, false, Some(other)) => (other.minecraft().cloned(), other.is_proxy()),
-            (minecraft, proxy, _) => (minecraft.clone(), proxy),
+            (minecraft, proxy, _) => (minecraft.cloned(), proxy),
         };
         if minecraft.is_none() && !proxy {
             return Err(Error::invalid(
@@ -289,6 +307,7 @@ pub struct ImportRequest {
     pub runtime: Vec<PathBuf>,
     /// The server name; the folder name when missing.
     pub name: Option<ServerName>,
+    /// Can only be left out for a proxy.
     pub minecraft: Option<Text>,
     pub proxy: bool,
     pub loader: Option<Text>,
@@ -298,6 +317,7 @@ pub struct ImportRequest {
 /// Adopts an existing server: copies its folder into `files/`, pins the
 /// runtime and every jar in `plugins/`, and creates empty manifests.
 pub fn import(network: &Network, request: &ImportRequest) -> Result<Report, Error> {
+    let platform = Platform::of(request.minecraft.as_ref(), request.proxy, None)?;
     let folder =
         std::path::absolute(&request.folder).map_err(Error::io_with("resolve", &request.folder))?;
     if !folder.is_dir() {
@@ -340,8 +360,8 @@ pub fn import(network: &Network, request: &ImportRequest) -> Result<Report, Erro
 
     let plugins = identify_plugins(&folder, &copied)?;
 
-    let server = Server::new(name.clone(), request.minecraft.clone(), runtime, plugins)
-        .and_then(|server| server.with_proxy(request.proxy))
+    let server = Server::new(name.clone(), platform.minecraft, runtime, plugins)
+        .and_then(|server| server.with_proxy(platform.proxy))
         .map_err(|error| invalid_server(&error))?
         .with_loader(request.loader.clone());
     let files = layout::files_dir(&name);
