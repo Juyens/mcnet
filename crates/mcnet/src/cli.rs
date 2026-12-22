@@ -71,7 +71,7 @@ pub enum Command {
     /// List, add, import or remove servers
     #[command(subcommand)]
     Server(ServerCommand),
-    /// Add, update or remove the plugins of a server
+    /// List, add, update or remove the plugins of a server
     #[command(subcommand)]
     Plugin(PluginCommand),
     /// Regenerate or explain the rules of a server
@@ -203,6 +203,11 @@ pub enum ServerCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
+    /// List the plugins with their version and where they are downloaded from
+    List {
+        #[command(flatten)]
+        servers: ServerSelection,
+    },
     /// Pin a plugin jar, with an empty manifest
     Add {
         #[command(flatten)]
@@ -358,6 +363,7 @@ impl Command {
             Command::Server(ServerCommand::Add { .. }) => "server add",
             Command::Server(ServerCommand::Import { .. }) => "server import",
             Command::Server(ServerCommand::Remove { .. }) => "server remove",
+            Command::Plugin(PluginCommand::List { .. }) => "plugin list",
             Command::Plugin(PluginCommand::Add { .. }) => "plugin add",
             Command::Plugin(PluginCommand::Update { .. }) => "plugin update",
             Command::Plugin(PluginCommand::Remove { .. }) => "plugin remove",

@@ -248,6 +248,10 @@ error: [CWD]/missing is not inside a network
    = help: run mcnet init to create a network, or pass --network <folder>
 
 
+$ mcnet plugin list --server survival
+NAME       VERSION  SOURCE
+LuckPerms  5.5.95   no url
+
 $ mcnet server list
 NAME      MINECRAFT  LOADER   PLUGINS
 survival  26.3       not set  1

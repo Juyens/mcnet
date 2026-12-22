@@ -1,7 +1,5 @@
 //! `mcnet server list`, `server add`, `server import` and `server remove`.
 
-use std::fmt::Write as _;
-
 use mcnet_core::model::Text;
 use mcnet_core::ops::server::{
     AddRequest, ImportRequest, RemoveRequest, Summary, add, import, list, remove,
@@ -11,6 +9,7 @@ use mcnet_core::resolve::{JarSource, PaperMcResolver, Resolvers};
 use super::{Output, network};
 use crate::cli::{GlobalOptions, ServerCommand};
 use crate::prompt::TerminalConfirm;
+use crate::table::columns;
 
 pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Output> {
     let network = network(global)?;
@@ -98,9 +97,13 @@ fn table(servers: &[Summary]) -> String {
             .as_ref()
             .map_or_else(|| "not set".to_owned(), Text::to_string)
     };
-    let mut rows = vec![["NAME", "MINECRAFT", "LOADER", "PLUGINS"].map(str::to_owned)];
+    let mut rows = vec![
+        ["NAME", "MINECRAFT", "LOADER", "PLUGINS"]
+            .map(str::to_owned)
+            .to_vec(),
+    ];
     rows.extend(servers.iter().map(|server| {
-        [
+        vec![
             server.name.to_string(),
             if server.proxy {
                 "proxy".to_owned()
@@ -111,19 +114,7 @@ fn table(servers: &[Summary]) -> String {
             server.plugins.to_string(),
         ]
     }));
-    let width = |column: usize| {
-        let cells = rows.iter().map(|row| row[column].chars().count());
-        cells.max().unwrap_or_default()
-    };
-    let (names, versions, loaders) = (width(0), width(1), width(2));
-    let mut text = String::new();
-    for [name, version, loader, plugins] in &rows {
-        let _ = writeln!(
-            text,
-            "{name:<names$}  {version:<versions$}  {loader:<loaders$}  {plugins}"
-        );
-    }
-    text
+    columns(&rows)
 }
 
 #[cfg(test)]

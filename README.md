@@ -39,6 +39,7 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `server add <name>` | Creates a server, or a proxy with `--proxy`. `--runtime papermc:paper` downloads its jar. |
 | `server import <folder>` | Copies an existing server folder in and pins its jars. |
 | `server remove <name>` | Deletes a server and its manifests, after confirmation. |
+| `plugin list` | Lists the plugins with their version and where they are downloaded from. |
 | `plugin add <jar>` | Pins a plugin jar, from a file or Modrinth, with an empty manifest. |
 | `plugin update <jar>` | Replaces a plugin's jar; its manifest stays. |
 | `plugin remove <name>` | Removes a plugin and the files its rules own, after confirmation. |
