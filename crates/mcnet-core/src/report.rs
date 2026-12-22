@@ -109,6 +109,10 @@ pub enum Code {
     ManifestUnused,
     /// A manifest without rules for a plugin that has files.
     ManifestEmpty,
+    /// A file that names a startup file by its old name.
+    RuntimeRenamed,
+    /// A schema in `schema/` that is not the one of this mcnet.
+    SchemaStale,
     /// A pinned jar without a url or a copy in the bucket: it exists only on
     /// this machine.
     JarNoUrl,
@@ -180,6 +184,8 @@ impl Code {
             Code::ManifestMissing => "manifest-missing",
             Code::ManifestUnused => "manifest-unused",
             Code::ManifestEmpty => "manifest-empty",
+            Code::RuntimeRenamed => "runtime-renamed",
+            Code::SchemaStale => "schema-stale",
             Code::JarNoUrl => "jar-no-url",
             Code::UrlFailed => "url-failed",
             Code::JarUnpinned => "jar-unpinned",
@@ -488,6 +494,8 @@ mod tests {
             Code::JarMissing,
             Code::BucketUnused,
             Code::ManifestEmpty,
+            Code::RuntimeRenamed,
+            Code::SchemaStale,
             Code::UrlFailed,
             Code::JarYoung,
             Code::NotUploaded,

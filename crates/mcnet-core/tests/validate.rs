@@ -547,6 +547,19 @@ fn one_server_skips_the_network_checks() {
 }
 
 #[test]
+fn a_schema_of_another_mcnet_is_a_warning() {
+    let fixture = fixture();
+    let schema = "schema/server.schema.json";
+    // Only the line endings differ.
+    let text = fixture.read(schema).replace('\n', "\r\n");
+    fixture.write(schema, &text);
+    assert_eq!(problems(&run(&fixture)), []);
+    fixture.write(schema, text.replace("loader", "lodaer"));
+    let item = only(&run(&fixture), Level::Warning, Code::SchemaStale);
+    assert_eq!(item.path.as_deref(), Some(schema));
+}
+
+#[test]
 fn root_files_are_checked() {
     let fixture = fixture();
     fixture.write(".gitignore", ".env\n");

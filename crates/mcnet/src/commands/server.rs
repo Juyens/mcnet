@@ -1,9 +1,12 @@
-//! `mcnet server list`, `server add`, `server import` and `server remove`.
+//! `mcnet server list`, `server add`, `server import`, `server update` and
+//! `server remove`.
 
 use mcnet_core::model::Text;
 use mcnet_core::ops::server::{
-    AddRequest, ImportRequest, RemoveRequest, Summary, add, import, list, remove,
+    AddRequest, ImportRequest, RemoveRequest, Summary, UpdateRequest, add, import, list, remove,
+    update,
 };
+use mcnet_core::report::Level;
 use mcnet_core::resolve::{JarSource, PaperMcResolver, Resolvers};
 
 use super::{Output, network};
@@ -62,6 +65,29 @@ pub fn run(command: &ServerCommand, global: &GlobalOptions) -> anyhow::Result<Ou
                 dry_run: global.dry_run,
             },
         )?,
+        ServerCommand::Update {
+            name,
+            runtime,
+            replace,
+            minecraft,
+            loader,
+        } => {
+            let request = UpdateRequest {
+                name: name.clone(),
+                runtime: runtime.as_deref().map(JarSource::parse),
+                replace: replace.clone(),
+                minecraft: minecraft.clone(),
+                loader: loader.clone(),
+                dry_run: global.dry_run,
+            };
+            let report = update(&network, &request, &resolvers())?;
+            let text = if report.count(Level::Change) == 0 {
+                format!("server {name} already has all of that\n")
+            } else {
+                String::new()
+            };
+            return Ok(Output::new(report, text));
+        }
         ServerCommand::Remove { name, yes } => remove(
             &network,
             &RemoveRequest {

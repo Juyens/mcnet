@@ -46,7 +46,7 @@ pub struct Checkout {
     uncommitted: usize,
     /// The temporary clone, removed when the checkout is dropped. Declared
     /// last so that it outlives everything that points into it.
-    temp: Option<TempFolder>,
+    _temp: Option<TempFolder>,
 }
 
 impl Checkout {
@@ -82,7 +82,7 @@ impl Checkout {
                 network,
                 source: source.to_owned(),
                 uncommitted,
-                temp: None,
+                _temp: None,
             });
         }
         if !is_git_url(source) {
@@ -107,7 +107,7 @@ impl Checkout {
             network,
             source: source.to_owned(),
             uncommitted: 0,
-            temp: Some(temp),
+            _temp: Some(temp),
         })
     }
 
@@ -118,11 +118,6 @@ impl Checkout {
     /// The folder of the network: the source folder or the clone.
     pub fn root(&self) -> &Path {
         self.network.root()
-    }
-
-    /// Whether the network is a temporary clone.
-    pub fn is_clone(&self) -> bool {
-        self.temp.is_some()
     }
 }
 

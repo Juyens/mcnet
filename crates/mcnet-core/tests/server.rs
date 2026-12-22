@@ -6,7 +6,9 @@ use mcnet_core::Error;
 use mcnet_core::jar::sha256;
 use mcnet_core::model::{Manifest, Server, ServerName};
 use mcnet_core::network::{Network, layout};
-use mcnet_core::ops::server::{AddRequest, ImportRequest, RemoveRequest, import, list, remove};
+use mcnet_core::ops::server::{
+    AddRequest, ImportRequest, RemoveRequest, UpdateRequest, import, list, remove, update,
+};
 use mcnet_core::ops::{Always, Answer, server};
 use mcnet_core::report::{Code, Level, Report};
 use mcnet_core::resolve::{JarSource, Resolvers};
@@ -208,7 +210,7 @@ fn import_adopts_a_server_folder() {
             folder: folder.clone(),
             runtime: vec!["paper.jar".into()],
             name: None,
-            minecraft: None,
+            minecraft: Some("26.3".parse().unwrap()),
             proxy: false,
             loader: None,
             dry_run: false,
@@ -264,7 +266,7 @@ fn import_refuses_what_it_cannot_identify() {
         folder: folder.clone(),
         runtime: vec!["paper.jar".into()],
         name: Some(name("lobby")),
-        minecraft: None,
+        minecraft: Some("26.3".parse().unwrap()),
         proxy: false,
         loader: None,
         dry_run: false,
@@ -297,7 +299,7 @@ fn import_refuses_a_folder_that_overlaps_the_network() {
         folder: fixture.dir.path().to_owned(),
         runtime: vec![],
         name: Some(name("all")),
-        minecraft: None,
+        minecraft: Some("26.3".parse().unwrap()),
         proxy: false,
         loader: None,
         dry_run: false,
@@ -491,4 +493,105 @@ fn a_proxy_has_no_version() {
     let (_, servers) = list(&fixture.network).unwrap();
     assert!(servers.iter().all(|server| server.proxy));
     assert_eq!(servers[1].loader.as_ref().unwrap().as_str(), "velocity");
+}
+
+#[test]
+fn import_needs_a_version_too() {
+    let fixture = Fixture::new();
+    let mut request = ImportRequest {
+        folder: server_folder(&fixture),
+        runtime: vec!["paper.jar".into()],
+        name: None,
+        minecraft: None,
+        proxy: false,
+        loader: None,
+        dry_run: false,
+    };
+    let error = import(&fixture.network, &request).unwrap_err();
+    assert_eq!(error.to_string(), "the Minecraft version is missing");
+    request.proxy = true;
+    assert!(import(&fixture.network, &request).unwrap().ok());
+}
+
+fn update_request(server: &str) -> UpdateRequest {
+    UpdateRequest {
+        name: name(server),
+        runtime: None,
+        replace: None,
+        minecraft: None,
+        loader: None,
+        dry_run: false,
+    }
+}
+
+#[test]
+fn update_changes_the_jar_and_says_who_names_the_old_one() {
+    let fixture = Fixture::new();
+    add(&fixture.network, &add_request(&fixture, "survival")).unwrap();
+    let files = "servers/survival/files";
+    fixture.write(&format!("{files}/run.bat"), "java -jar paper-26.3.jar\n");
+    fixture.write(&format!("{files}/eula.txt"), "eula=true\n");
+    let new = fixture.outside("downloads/paper-26.4.jar");
+    write(&new, b"new paper");
+    let mut request = update_request("survival");
+    request.runtime = Some(JarSource::File(new));
+    request.minecraft = Some("26.4".parse().unwrap());
+    let report = update(&fixture.network, &request, &Resolvers::new()).unwrap();
+    assert!(fixture.exists(&format!("{files}/paper-26.4.jar")));
+    assert!(!fixture.exists(&format!("{files}/paper-26.3.jar")));
+    let server = fixture.network.load_server(&name("survival")).unwrap();
+    assert_eq!(server.minecraft().unwrap().as_str(), "26.4");
+    assert_eq!(server.runtime()[0].sha256, sha256(b"new paper"));
+    let named = items(&report, Level::Warning, Code::RuntimeRenamed);
+    assert_eq!(named.len(), 1);
+    assert_eq!(
+        named[0].path.as_deref(),
+        Some("servers/survival/files/run.bat")
+    );
+
+    // The same again changes nothing.
+    let report = update(&fixture.network, &request, &Resolvers::new()).unwrap();
+    assert_eq!(report.count(Level::Change), 0);
+}
+
+#[test]
+fn update_sets_the_loader_alone() {
+    let fixture = Fixture::new();
+    add(&fixture.network, &add_request(&fixture, "survival")).unwrap();
+    let mut request = update_request("survival");
+    let error = update(&fixture.network, &request, &Resolvers::new()).unwrap_err();
+    assert_eq!(error.to_string(), "nothing to update");
+    request.loader = Some("paper".parse().unwrap());
+    update(&fixture.network, &request, &Resolvers::new()).unwrap();
+    let server = fixture.network.load_server(&name("survival")).unwrap();
+    assert_eq!(server.loader().unwrap().as_str(), "paper");
+    assert_eq!(server.minecraft().unwrap().as_str(), "26.3");
+}
+
+#[test]
+fn update_asks_which_of_several_files_to_replace() {
+    let fixture = Fixture::new();
+    let mut request = add_request(&fixture, "survival");
+    let agent = fixture.outside("downloads/agent.jar");
+    write(&agent, b"agent");
+    request.runtime.push(JarSource::File(agent));
+    add(&fixture.network, &request).unwrap();
+    let new = fixture.outside("downloads/paper-26.4.jar");
+    write(&new, b"new paper");
+    let mut request = update_request("survival");
+    request.runtime = Some(JarSource::File(new));
+    let error = update(&fixture.network, &request, &Resolvers::new()).unwrap_err();
+    assert!(
+        error.to_string().contains("several startup files"),
+        "{error}"
+    );
+    request.replace = Some("paper-26.3.jar".parse().unwrap());
+    update(&fixture.network, &request, &Resolvers::new()).unwrap();
+    let server = fixture.network.load_server(&name("survival")).unwrap();
+    let paths: Vec<_> = server
+        .runtime()
+        .iter()
+        .map(|pin| pin.path.as_str())
+        .collect();
+    assert_eq!(paths, ["paper-26.4.jar", "agent.jar"]);
 }

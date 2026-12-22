@@ -447,7 +447,7 @@ fn a_git_url_is_cloned_and_removed() {
     let fixture = fixture();
     let url = repository(&fixture);
     let checkout = Checkout::open(&url, None, Some(fixture.root().join(".env"))).unwrap();
-    assert!(checkout.is_clone());
+    assert_ne!(checkout.root(), fixture.root());
     let clone = checkout.root().to_owned();
     // Jars and the .env never go to Git: the jars come from the bucket.
     assert!(!clone.join(".env").exists());

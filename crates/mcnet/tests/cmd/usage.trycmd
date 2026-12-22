@@ -9,7 +9,7 @@ Usage: mcnet[EXE] [OPTIONS] <COMMAND>
 
 Commands:
   init      Create the folders and files of a new network
-  server    List, add, import or remove servers
+  server    List, add, import, update or remove servers
   plugin    List, add, update or remove the plugins of a server
   rules     Regenerate or explain the rules of a server
   run       Start a server with its secrets filled in from the .env
