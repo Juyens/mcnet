@@ -103,7 +103,12 @@ pub fn add(
     crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin add").dry_run(request.dry_run);
     let jar = fetch(&server, &request.source, &request.options, resolvers)?;
-    let mut plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
+    let mut plugin = describe(
+        &server,
+        &jar,
+        request.name.as_ref(),
+        request.version.as_ref(),
+    )?;
     if let Some(existing) = server.plugin(plugin.name.as_str()) {
         return Err(Error::invalid(
             format!(
@@ -206,7 +211,12 @@ pub fn update(
     crate::lock::ensure_stopped(network, server.name())?;
     let mut report = Report::new("plugin update").dry_run(request.dry_run);
     let jar = fetch(&server, &request.source, &request.options, resolvers)?;
-    let mut plugin = describe(&jar, request.name.as_ref(), request.version.as_ref())?;
+    let mut plugin = describe(
+        &server,
+        &jar,
+        request.name.as_ref(),
+        request.version.as_ref(),
+    )?;
     let name = server.name().clone();
     let Some(index) = server.plugins().iter().position(|other| {
         other
@@ -544,6 +554,7 @@ fn resolve_error(scheme: &str, error: ResolveError) -> Error {
 /// The pin for a jar, from its descriptor. `--name` and `--version` stand
 /// in for a missing descriptor; they may not contradict one.
 fn describe(
+    server: &Server,
     jar: &Fetched,
     name: Option<&PluginName>,
     version: Option<&Text>,
@@ -555,7 +566,8 @@ fn describe(
             "pass a plugin jar",
         ));
     }
-    let descriptor = read_descriptor(&jar.bytes).map_err(|error| {
+    let known = |name: &str| server.plugin(name).is_some();
+    let descriptor = read_descriptor(&jar.bytes, server.is_proxy(), known).map_err(|error| {
         Error::invalid(format!("cannot read {file}: {error}"), "pass a plugin jar")
     })?;
     let (found_name, found_version) = match &descriptor {
@@ -653,10 +665,11 @@ fn check_target(
                 "move that jar out of plugins/ first",
             ));
         }
-        let Ok(Some(descriptor)) = read_descriptor(&existing) else {
+        let same = |name: &str| name.eq_ignore_ascii_case(plugin.name.as_str());
+        let Ok(Some(descriptor)) = read_descriptor(&existing, server.is_proxy(), same) else {
             continue;
         };
-        if descriptor.name.eq_ignore_ascii_case(plugin.name.as_str()) {
+        if same(&descriptor.name) {
             return Err(Error::invalid(
                 format!("{dir}/{} is also plugin {}", file.rel, descriptor.name),
                 "keep one jar per plugin: move that jar out of plugins/ first",

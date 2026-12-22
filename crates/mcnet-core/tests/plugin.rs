@@ -751,3 +751,42 @@ fn list_gives_the_plugins_by_name_and_skips_a_broken_server() {
     assert_eq!(items(&report, Level::Error, Code::InvalidFile).len(), 1);
     assert!(list(&fixture.network, Some(&"hub".parse().unwrap())).is_err());
 }
+
+#[test]
+fn a_plugin_pinned_by_its_velocity_name_keeps_it() {
+    let both = |version: &str| {
+        let velocity = format!(r#"{{ "id": "chatvelocity", "version": "{version}" }}"#);
+        let bukkit = format!("name: Chat\nversion: {version}\nmain: a.B\n");
+        jar(&[
+            ("plugin.yml", bukkit.as_str()),
+            ("velocity-plugin.json", velocity.as_str()),
+        ])
+    };
+    let fixture = fixture();
+    let source = download(&fixture, "Chat.jar", &both("1"));
+    add(&fixture.network, &add_request(source), &Resolvers::new()).unwrap();
+    let survival = "survival".parse().unwrap();
+    let pinned = || list(&fixture.network, Some(&survival)).unwrap().1;
+    assert_eq!(pinned()[0].name.as_str(), "Chat");
+
+    // As mcnet 0.6.0 and older named it.
+    for (from, to) in [
+        (
+            "servers/survival/server.json",
+            "servers/survival/server.json",
+        ),
+        (
+            "manifests/survival/plugins/Chat.json",
+            "manifests/survival/plugins/chatvelocity.json",
+        ),
+    ] {
+        let text = fixture.read(from).replace("\"Chat\"", "\"chatvelocity\"");
+        fixture.write(to, text);
+    }
+    let source = download(&fixture, "Chat.jar", &both("2"));
+    update(&fixture.network, &update_request(source), &Resolvers::new()).unwrap();
+    let plugins = pinned();
+    assert_eq!(plugins.len(), 1);
+    assert_eq!(plugins[0].name.as_str(), "chatvelocity");
+    assert_eq!(plugins[0].version.as_str(), "2");
+}

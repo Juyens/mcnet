@@ -51,58 +51,86 @@ pub enum JarError {
     Descriptor { file: &'static str, message: String },
 }
 
-/// Reads the descriptor of a jar. A jar may carry several, as plugins
-/// built for more than one platform do; the first of
-/// `velocity-plugin.json`, `paper-plugin.yml` and `plugin.yml` wins, as in
-/// the Go version. `Ok(None)` means the jar has none of them.
-pub fn read_descriptor(jar: &[u8]) -> Result<Option<Descriptor>, JarError> {
+/// Reads the descriptor of a jar for a server, or for a `proxy`.
+///
+/// A jar built for several platforms carries one descriptor for each, often
+/// with different names: `InteractiveChat` for Paper is
+/// `interactivechatvelocity` for Velocity. A name that is already `known`,
+/// because the server pins it, wins. Otherwise it is the one the platform
+/// reads: `velocity-plugin.json` in a proxy, and `paper-plugin.yml` before
+/// `plugin.yml` in a server. The rest are only for jars with nothing better.
+///
+/// `Ok(None)` means the jar has none of them. A broken descriptor is only an
+/// error when no other can be read.
+pub fn read_descriptor(
+    jar: &[u8],
+    proxy: bool,
+    known: impl Fn(&str) -> bool,
+) -> Result<Option<Descriptor>, JarError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(jar)).map_err(JarError::NotAJar)?;
-    for kind in [
-        DescriptorKind::Velocity,
+    let mut kinds = [
         DescriptorKind::Paper,
         DescriptorKind::Bukkit,
-    ] {
-        let Some(text) = read_entry(&mut archive, kind.file())? else {
-            continue;
-        };
-        let invalid = |message: &str| JarError::Descriptor {
-            file: kind.file(),
-            message: message.to_owned(),
-        };
-        let (name, version) = match kind {
-            DescriptorKind::Velocity => {
-                let value: serde_json::Value =
-                    serde_json::from_str(&text).map_err(|error| invalid(&error.to_string()))?;
-                let field =
-                    |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_owned);
-                (field("id"), field("version"))
-            }
-            DescriptorKind::Paper | DescriptorKind::Bukkit => {
-                let document = yaml_edit::Document::from_str(&text)
-                    .map_err(|error| invalid(&error.to_string()))?;
-                let field = |name: &str| {
-                    document
-                        .get(name)
-                        .and_then(|node| node.as_scalar().map(yaml_edit::Scalar::as_string))
-                };
-                (field("name"), field("version"))
-            }
-        };
-        let name = name
-            .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| invalid("the plugin has no name"))?;
-        let version = version
-            .map(|version| version.trim().to_owned())
-            .filter(|version| !version.is_empty())
-            .ok_or_else(|| invalid("the plugin has no version"))?;
-        return Ok(Some(Descriptor {
-            kind,
-            name,
-            version,
-        }));
+        DescriptorKind::Velocity,
+    ];
+    if proxy {
+        kinds.rotate_right(1);
     }
-    Ok(None)
+    let mut found = Vec::new();
+    let mut broken = None;
+    for kind in kinds {
+        match read_kind(&mut archive, kind) {
+            Ok(descriptor) => found.extend(descriptor),
+            Err(error) => broken = broken.or(Some(error)),
+        }
+    }
+    let position = found.iter().position(|one| known(&one.name));
+    if found.is_empty() {
+        return broken.map_or(Ok(None), Err);
+    }
+    Ok(Some(found.swap_remove(position.unwrap_or(0))))
+}
+
+fn read_kind(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    kind: DescriptorKind,
+) -> Result<Option<Descriptor>, JarError> {
+    let Some(text) = read_entry(archive, kind.file())? else {
+        return Ok(None);
+    };
+    let invalid = |message: &str| JarError::Descriptor {
+        file: kind.file(),
+        message: message.to_owned(),
+    };
+    let (name, version) = match kind {
+        DescriptorKind::Velocity => {
+            let value: serde_json::Value =
+                serde_json::from_str(&text).map_err(|error| invalid(&error.to_string()))?;
+            let field = |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+            (field("id"), field("version"))
+        }
+        DescriptorKind::Paper | DescriptorKind::Bukkit => {
+            let document = yaml_edit::Document::from_str(&text)
+                .map_err(|error| invalid(&error.to_string()))?;
+            let field = |name: &str| {
+                document
+                    .get(name)
+                    .and_then(|node| node.as_scalar().map(yaml_edit::Scalar::as_string))
+            };
+            (field("name"), field("version"))
+        }
+    };
+    let filled = |value: Option<String>, what: &str| {
+        value
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| invalid(&format!("the plugin has no {what}")))
+    };
+    Ok(Some(Descriptor {
+        kind,
+        name: filled(name, "name")?,
+        version: filled(version, "version")?,
+    }))
 }
 
 fn read_entry(
@@ -185,6 +213,11 @@ mod tests {
     use super::testing::jar;
     use super::*;
 
+    /// Reads a jar for a server that pins nothing.
+    fn read_descriptor(jar: &[u8]) -> Result<Option<Descriptor>, JarError> {
+        super::read_descriptor(jar, false, |_| false)
+    }
+
     #[test]
     fn reads_each_descriptor() {
         let bukkit = jar(&[("plugin.yml", "name: LuckPerms\nversion: 5.5.95\n")]);
@@ -219,16 +252,35 @@ mod tests {
     }
 
     #[test]
-    fn velocity_wins_over_paper_and_bukkit() {
+    fn a_jar_for_several_platforms_has_the_name_of_the_one_it_runs_on() {
         let both = jar(&[
             ("plugin.yml", "name: InteractiveChat\nversion: 1\n"),
             (
                 "velocity-plugin.json",
-                r#"{"id":"interactivechatvelocity","version":"1"}"#,
+                r#"{"id":"interactivechatvelocity","version":"1.0"}"#,
             ),
         ]);
-        let descriptor = read_descriptor(&both).unwrap().unwrap();
-        assert_eq!(descriptor.name, "interactivechatvelocity");
+        let name = |proxy, known: &str| {
+            let found = super::read_descriptor(&both, proxy, |name| name == known);
+            found.unwrap().unwrap().name
+        };
+        assert_eq!(name(false, ""), "InteractiveChat");
+        assert_eq!(name(true, ""), "interactivechatvelocity");
+        // A server that already pins it by the other name keeps it.
+        assert_eq!(
+            name(false, "interactivechatvelocity"),
+            "interactivechatvelocity"
+        );
+    }
+
+    #[test]
+    fn a_broken_descriptor_does_not_hide_a_good_one() {
+        let jar = jar(&[
+            ("paper-plugin.yml", "name: A\n"),
+            ("plugin.yml", "name: A\nversion: 1\n"),
+        ]);
+        let descriptor = read_descriptor(&jar).unwrap().unwrap();
+        assert_eq!(descriptor.kind, DescriptorKind::Bukkit);
     }
 
     #[test]

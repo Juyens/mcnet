@@ -480,7 +480,12 @@ impl ServerChecks<'_> {
             }
             let path = self.network.path(&rel);
             let bytes = std::fs::read(&path).map_err(Error::io_with("read", &path))?;
-            let descriptor = match read_descriptor(&bytes) {
+            // Its pin may have any of the names the jar gives itself.
+            let known = |name: &str| match pinned {
+                Some(plugin) => plugin.name.as_str() == name,
+                None => server.plugin(name).is_some(),
+            };
+            let descriptor = match read_descriptor(&bytes, server.is_proxy(), known) {
                 Ok(Some(descriptor)) => descriptor,
                 Ok(None) => continue,
                 Err(error) => {

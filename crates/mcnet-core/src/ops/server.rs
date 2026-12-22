@@ -358,7 +358,7 @@ pub fn import(network: &Network, request: &ImportRequest) -> Result<Report, Erro
         runtime.push(pin_file(&path, rel)?);
     }
 
-    let plugins = identify_plugins(&folder, &copied)?;
+    let plugins = identify_plugins(&folder, &copied, platform.proxy)?;
 
     let server = Server::new(name.clone(), platform.minecraft, runtime, plugins)
         .and_then(|server| server.with_proxy(platform.proxy))
@@ -564,8 +564,8 @@ fn pin_file(path: &Path, rel: RelPath) -> Result<Pin, Error> {
 }
 
 /// Reads a jar's descriptor into a plugin pin, or says why it cannot.
-fn identify(rel: &str, bytes: &[u8]) -> Result<Plugin, String> {
-    let descriptor = read_descriptor(bytes)
+fn identify(rel: &str, bytes: &[u8], proxy: bool) -> Result<Plugin, String> {
+    let descriptor = read_descriptor(bytes, proxy, |_| false)
         .map_err(|error| error.to_string())?
         .ok_or("no plugin.yml, paper-plugin.yml or velocity-plugin.json")?;
     let name: PluginName = descriptor
@@ -586,7 +586,11 @@ fn identify(rel: &str, bytes: &[u8]) -> Result<Plugin, String> {
 
 /// Pins every jar directly in `plugins/` from its descriptor; refuses the
 /// import when any of them cannot be identified.
-fn identify_plugins(folder: &Path, files: &[&WalkedFile]) -> Result<Vec<Plugin>, Error> {
+fn identify_plugins(
+    folder: &Path,
+    files: &[&WalkedFile],
+    proxy: bool,
+) -> Result<Vec<Plugin>, Error> {
     let mut plugins = Vec::new();
     let mut unknown = Vec::new();
     for file in files {
@@ -598,7 +602,7 @@ fn identify_plugins(folder: &Path, files: &[&WalkedFile]) -> Result<Vec<Plugin>,
         }
         let path = crate::network::to_os_path(folder, &file.rel);
         let bytes = std::fs::read(&path).map_err(Error::io_with("read", &path))?;
-        match identify(&file.rel, &bytes) {
+        match identify(&file.rel, &bytes, proxy) {
             Ok(plugin) => plugins.push(plugin),
             Err(reason) => unknown.push(format!("{jar} ({reason})")),
         }

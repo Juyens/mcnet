@@ -818,7 +818,8 @@ fn plan_moves(planned: &mut Planned) -> Result<(), Error> {
         }
         let path = dir.join(&name);
         let bytes = std::fs::read(&path).map_err(Error::io_with("read", &path))?;
-        let Ok(Some(descriptor)) = read_descriptor(&bytes) else {
+        let known = |name: &str| planned.server.plugin(name).is_some();
+        let Ok(Some(descriptor)) = read_descriptor(&bytes, planned.server.is_proxy(), known) else {
             continue;
         };
         let Some(plugin) = plugins
