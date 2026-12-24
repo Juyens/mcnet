@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mcnet_core::model::{Manifest, Server};
+use mcnet_core::model::{Manifest, Server, WorldRules};
 use mcnet_core::schema;
 use serde_json::{Value, json};
 
@@ -238,4 +238,31 @@ fn schema_and_loader_agree_on_manifests() {
         ("/secrets/0/extra", Some(json!(1)), false),
     ];
     check_cases(&schema::manifest(), &base, Manifest::from_json, cases);
+}
+
+#[test]
+fn schema_and_loader_agree_on_worlds() {
+    let base = json!({
+        "worldsVersion": 1,
+        "worlds": [{
+            "name": "hub",
+            "world": ["dimensions/minecraft/hub"],
+            "files": ["plugins/Regions/worlds/hub/regions.yml"],
+            "note": "built on one machine"
+        }]
+    });
+    let cases = vec![
+        ("/worlds", Some(json!([])), true),
+        ("/worlds", None, false),
+        ("/worldsVersion", Some(json!(2)), false),
+        ("/worlds/0/name", Some(json!("The Hub")), false),
+        ("/worlds/0/name", None, false),
+        ("/worlds/0/files", None, true),
+        ("/worlds/0/world", None, true),
+        ("/worlds/0/world/0", Some(json!("/hub")), false),
+        ("/worlds/0/world/0", Some(json!("../hub")), false),
+        ("/worlds/0/note", Some(Value::Null), false),
+        ("/worlds/0/path", Some(json!("hub")), false),
+    ];
+    check_cases(&schema::worlds(), &base, WorldRules::from_json, cases);
 }

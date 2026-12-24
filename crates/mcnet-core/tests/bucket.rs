@@ -66,7 +66,8 @@ fn upload_request() -> UploadRequest {
         server: None,
         force: false,
         skip: false,
-        private_only: false,
+        all_jars: false,
+        files: true,
         dry_run: false,
     }
 }
@@ -138,7 +139,7 @@ fn upload_sends_nothing_when_a_jar_is_missing_unless_skipped() {
 }
 
 #[test]
-fn upload_of_private_jars_leaves_out_those_with_a_url() {
+fn upload_leaves_out_the_jars_with_a_url_unless_asked() {
     let fixture = fixture();
     let rel = "servers/survival/server.json";
     let text = std::fs::read_to_string(fixture.root().join(rel)).unwrap();
@@ -148,9 +149,7 @@ fn upload_of_private_jars_leaves_out_those_with_a_url() {
     // A public jar that is not on this machine does not stop the upload.
     delete(&fixture, "servers/survival/files/paper.jar");
     let store = MemoryStore::new();
-    let mut request = upload_request();
-    request.private_only = true;
-    let report = upload(&fixture.network, &store, &request).unwrap();
+    let report = upload(&fixture.network, &store, &upload_request()).unwrap();
     assert!(report.ok());
     assert_eq!(changes(&report), 1);
     assert!(
@@ -159,7 +158,23 @@ fn upload_of_private_jars_leaves_out_those_with_a_url() {
 
     // Another server pins the same jar without a url, so it needs the bucket.
     server(&fixture, "lobby", false);
-    upload(&fixture.network, &store, &request).unwrap();
+    upload(&fixture.network, &store, &upload_request()).unwrap();
+    assert!(store.contains(Kind::Jar, &sha256(PAPER)));
+}
+
+#[test]
+fn upload_takes_the_jars_with_a_url_when_asked() {
+    let fixture = fixture();
+    let rel = "servers/survival/server.json";
+    let text = std::fs::read_to_string(fixture.root().join(rel)).unwrap();
+    let public =
+        pinned("paper.jar", PAPER).replace(" }", r#", "url": "https://example.com/p.jar" }"#);
+    fixture.write(rel, text.replace(&pinned("paper.jar", PAPER), &public));
+    let store = MemoryStore::new();
+    let mut request = upload_request();
+    request.all_jars = true;
+    let report = upload(&fixture.network, &store, &request).unwrap();
+    assert_eq!(changes(&report), 2);
     assert!(store.contains(Kind::Jar, &sha256(PAPER)));
 }
 

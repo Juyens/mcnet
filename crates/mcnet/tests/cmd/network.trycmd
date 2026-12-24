@@ -237,10 +237,11 @@ Would create servers/.gitkeep
 Would create manifests/.gitkeep
 Would create schema/server.schema.json
 Would create schema/manifest.schema.json
+Would create schema/worlds.schema.json
 Would create .gitignore
 Would create .gitattributes
 Would create .env.example
-    Finished 7 changes (dry run, nothing written)
+    Finished 8 changes (dry run, nothing written)
 
 $ mcnet --network missing validate
 ? 1

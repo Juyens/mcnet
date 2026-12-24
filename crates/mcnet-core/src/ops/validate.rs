@@ -242,7 +242,9 @@ impl ServerChecks<'_> {
                 self.gitignore(&rules, report);
                 self.declared_secrets(&rules, report)?;
                 self.plaintext_secrets(&rules, report)?;
-                self.bucket_files(&server, &rules, report)
+                self.bucket_files(&server, &rules, report)?;
+                self.worlds(report);
+                Ok(())
             })?;
         }
         if !asked(Topic::Rules) {
@@ -445,7 +447,7 @@ impl ServerChecks<'_> {
                 Item::info(Code::UrlFailed, format!("{why}, but the bucket has it"))
             } else {
                 Item::warning(Code::UrlFailed, why).help(format!(
-                    "fix its url in {}, or upload it with mcnet upload",
+                    "fix its url in {}, or upload it with mcnet upload plugins --all",
                     layout::server_file(self.name)
                 ))
             };
@@ -716,6 +718,38 @@ impl ServerChecks<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Checks the two files of worlds and that each declared one was
+    /// uploaded. Whether it changed since then is not checked: a world
+    /// changes each time the server runs.
+    fn worlds(&self, report: &mut Report) {
+        let file = layout::world_rules_file(self.name);
+        let rules = match self.network.load_world_rules(self.name) {
+            Ok(rules) => rules,
+            Err(error) => return self.invalid_file(report, &file, &error),
+        };
+        let uploaded = match self.network.load_worlds(self.name) {
+            Ok(uploaded) => uploaded,
+            Err(error) => {
+                return self.invalid_file(report, &layout::worlds_file(self.name), &error);
+            }
+        };
+        for world in rules.worlds() {
+            if !uploaded.worlds().contains_key(&world.name) {
+                report.push(
+                    self.item(Item::warning(
+                        Code::NotUploaded,
+                        format!("world {} was never uploaded", world.name),
+                    ))
+                    .path(file.clone())
+                    .help(format!(
+                        "run mcnet upload world {}, then commit worlds.json",
+                        world.name
+                    )),
+                );
+            }
+        }
     }
 
     fn gitignore(&self, rules: &Rules, report: &mut Report) {

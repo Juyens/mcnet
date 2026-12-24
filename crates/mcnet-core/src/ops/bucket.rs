@@ -1,9 +1,11 @@
 //! `mcnet upload` and `fetch`, and `bucket status` and `prune`: jars in the
 //! bucket.
 //!
-//! The bucket keeps every jar as `jars/<sha256>.jar` and every file of a
-//! `bucket` rule as `files/<sha256>`, so nothing overwrites a different one. Operations work on a [`Store`] and never
-//! know whether it is S3.
+//! The bucket keeps every jar as `jars/<sha256>.jar`, every file of a
+//! `bucket` rule as `files/<sha256>` and every world as
+//! `worlds/<sha256>.zip`, so nothing overwrites a different one. Operations
+//! work on a [`Store`] and never know whether it is S3. Worlds are uploaded
+//! and installed in [`super::world`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -16,7 +18,7 @@ use super::{Answer, Confirm, Prompt, format_size, plural};
 use crate::Error;
 use crate::jar::sha256;
 use crate::lock;
-use crate::model::{Pin, ServerName, Sha256};
+use crate::model::{Pin, ServerName, Sha256, WorldName};
 use crate::network::{Network, layout};
 use crate::ops::rules::stale_gitignore;
 use crate::plan::{Plan, write_file};
@@ -189,7 +191,8 @@ pub struct Status {
     pub bytes: u64,
     /// Objects no server uses; `None` when a server cannot be read.
     pub unused: Option<usize>,
-    /// Files of `bucket.json` the bucket does not have.
+    /// Files of `bucket.json` and worlds of `worlds.json` the bucket does not
+    /// have.
     pub missing: Option<usize>,
 }
 
@@ -203,7 +206,7 @@ pub fn status(
 ) -> Result<(Report, Status), Error> {
     let mut report = Report::new("bucket status").dry_run(request.dry_run);
     let listing = progress::task("Listing", format!("bucket {}", request.bucket), None);
-    let (jars, files) = (store.list(Kind::Jar)?, store.list(Kind::File)?);
+    let objects = list_all(store)?;
     drop(listing);
     let (write, delete) = if request.dry_run {
         (None, None)
@@ -211,7 +214,7 @@ pub fn status(
         let (write, delete) = try_write(store, &mut report)?;
         (Some(write), delete)
     };
-    let (unused, missing) = match check_use(network, &jars, &files, &mut report) {
+    let (unused, missing) = match check_use(network, &objects, &mut report) {
         Some((unused, missing)) => (Some(unused), Some(missing)),
         None => (None, None),
     };
@@ -221,8 +224,8 @@ pub fn status(
         prefix: request.prefix.clone(),
         write,
         delete,
-        objects: jars.len() + files.len(),
-        bytes: jars.iter().chain(&files).map(|object| object.size).sum(),
+        objects: objects.len(),
+        bytes: objects.iter().map(|(_, object)| object.size).sum(),
         unused,
         missing,
     };
@@ -232,14 +235,21 @@ pub fn status(
     Ok((report, status))
 }
 
-/// Reports what the bucket holds for nobody and the bucket files it lacks.
-/// Returns how many objects are unused and how many files are missing. A
-/// network that cannot be read does
-/// not stop the check of the bucket itself.
+/// Every object of the store, of every kind.
+fn list_all(store: &dyn Store) -> Result<Vec<(Kind, Object)>, Error> {
+    let mut all = Vec::new();
+    for kind in Kind::ALL {
+        all.extend(store.list(kind)?.into_iter().map(|object| (kind, object)));
+    }
+    Ok(all)
+}
+
+/// Reports what the bucket holds for nobody and the bucket files and worlds
+/// it lacks. Returns how many objects are unused and how many are missing. A
+/// network that cannot be read does not stop the check of the bucket itself.
 fn check_use(
     network: &Network,
-    jars: &[Object],
-    files: &[Object],
+    objects: &[(Kind, Object)],
     report: &mut Report,
 ) -> Option<(usize, usize)> {
     let used = match Used::read(network) {
@@ -255,17 +265,12 @@ fn check_use(
             return None;
         }
     };
-    let unused: Vec<_> = jars
+    let unused: Vec<_> = objects
         .iter()
-        .filter(|object| !used.jars.contains(&object.sha256))
-        .chain(
-            files
-                .iter()
-                .filter(|object| !used.files.contains_key(&object.sha256)),
-        )
+        .filter(|(kind, object)| !used.contains(*kind, &object.sha256))
         .collect();
     if !unused.is_empty() {
-        let size = unused.iter().map(|object| object.size).sum();
+        let size = unused.iter().map(|(_, object)| object.size).sum();
         report.push(
             Item::warning(
                 Code::BucketUnused,
@@ -280,16 +285,35 @@ fn check_use(
             ),
         );
     }
-    let stored: BTreeSet<_> = files.iter().map(|object| &object.sha256).collect();
+    let stored: BTreeSet<_> = objects
+        .iter()
+        .map(|(kind, object)| (*kind, &object.sha256))
+        .collect();
     let mut missing = 0;
     for (hash, (server, rel)) in &used.files {
-        if !stored.contains(hash) {
+        if !stored.contains(&(Kind::File, hash)) {
             missing += 1;
             report.push(
                 Item::error(Code::FileNotInBucket, "not in the bucket")
                     .server(server.clone())
                     .path(rel.clone())
                     .help("run mcnet upload on a machine that has it"),
+            );
+        }
+    }
+    for (hash, (server, world)) in &used.worlds {
+        if !stored.contains(&(Kind::World, hash)) {
+            missing += 1;
+            report.push(
+                Item::error(
+                    Code::FileNotInBucket,
+                    format!("world {world} is not in the bucket"),
+                )
+                .server(server.clone())
+                .path(layout::worlds_file(server))
+                .help(format!(
+                    "run mcnet upload world {world} on a machine that has it"
+                )),
             );
         }
     }
@@ -301,6 +325,8 @@ struct Used {
     jars: BTreeSet<Sha256>,
     /// With one of the places where each file goes.
     files: BTreeMap<Sha256, (ServerName, String)>,
+    /// With one of the servers and names of each world.
+    worlds: BTreeMap<Sha256, (ServerName, WorldName)>,
 }
 
 impl Used {
@@ -309,13 +335,30 @@ impl Used {
         let pins = all_pins(network)?;
         let jars = pins.into_iter().map(|pin| pin.pin.sha256).collect();
         let mut files = BTreeMap::new();
+        let mut worlds = BTreeMap::new();
         for name in network.select(None)? {
             for (path, hash) in network.load_bucket_files(&name)?.files() {
                 let rel = format!("{}/{path}", layout::files_dir(&name));
                 files.entry(hash.clone()).or_insert((name.clone(), rel));
             }
+            for (world, hash) in network.load_worlds(&name)?.worlds() {
+                let of = (name.clone(), world.clone());
+                worlds.entry(hash.clone()).or_insert(of);
+            }
         }
-        Ok(Self { jars, files })
+        Ok(Self {
+            jars,
+            files,
+            worlds,
+        })
+    }
+
+    fn contains(&self, kind: Kind, hash: &Sha256) -> bool {
+        match kind {
+            Kind::Jar => self.jars.contains(hash),
+            Kind::File => self.files.contains_key(hash),
+            Kind::World => self.worlds.contains_key(hash),
+        }
     }
 }
 
@@ -377,9 +420,10 @@ pub struct UploadRequest {
     /// Leave out, with a warning, what cannot be uploaded, such as jars that
     /// are not on this machine, instead of uploading nothing.
     pub skip: bool,
-    /// Of the jars, only those pinned without a url, which cannot be
-    /// downloaded from anywhere else.
-    pub private_only: bool,
+    /// Also the jars pinned with a url, which can be downloaded from there.
+    pub all_jars: bool,
+    /// Also the files of `bucket` rules, and not only jars.
+    pub files: bool,
     pub dry_run: bool,
 }
 
@@ -390,8 +434,9 @@ struct UploadData {
     present: usize,
 }
 
-/// Uploads the pinned jars and the bucket files the bucket does not have,
-/// and records the hashes of those files in each `bucket.json`.
+/// Uploads the pinned jars without a url and the bucket files the bucket
+/// does not have, and records the hashes of those files in each
+/// `bucket.json`.
 pub fn upload(
     network: &Network,
     store: &dyn Store,
@@ -402,14 +447,18 @@ pub fn upload(
     // A jar may be on this machine only under another server.
     let local = local_source(network, &all_pins(network).unwrap_or_else(|_| pins.clone()));
     let present = listed(store, Kind::Jar)?;
-    let files = selected_files(network, request.server.as_ref(), &mut report)?;
+    let files = if request.files {
+        selected_files(network, request.server.as_ref(), &mut report)?
+    } else {
+        Vec::new()
+    };
 
     let mut seen = BTreeSet::new();
     let mut wanted = Vec::new();
     let mut skipped = false;
     let mut already = 0;
     for pin in &pins {
-        if request.private_only && pin.pin.url.is_some() {
+        if !request.all_jars && pin.pin.url.is_some() {
             continue;
         }
         if !seen.insert(pin.pin.sha256.clone()) {
@@ -495,7 +544,7 @@ fn report_sent<'a>(
 }
 
 /// The hashes of every object of one kind.
-fn listed(store: &dyn Store, kind: Kind) -> Result<BTreeSet<Sha256>, Error> {
+pub(super) fn listed(store: &dyn Store, kind: Kind) -> Result<BTreeSet<Sha256>, Error> {
     let objects = store.list(kind)?;
     Ok(objects.into_iter().map(|object| object.sha256).collect())
 }
@@ -934,7 +983,7 @@ struct PruneData {
     young: usize,
 }
 
-/// Deletes from the store the jars no server pins.
+/// Deletes from the store the jars, bucket files and worlds no server uses.
 pub fn prune(
     network: &Network,
     store: &dyn Store,
@@ -958,20 +1007,14 @@ pub fn prune(
     };
     let mut unused = Vec::new();
     let mut young = Vec::new();
-    for kind in [Kind::Jar, Kind::File] {
-        for object in store.list(kind)? {
-            let in_use = match kind {
-                Kind::Jar => used.jars.contains(&object.sha256),
-                Kind::File => used.files.contains_key(&object.sha256),
-            };
-            if in_use {
-                continue;
-            }
-            if old_enough(&object) {
-                unused.push((kind, object));
-            } else {
-                young.push((kind, object));
-            }
+    for (kind, object) in list_all(store)? {
+        if used.contains(kind, &object.sha256) {
+            continue;
+        }
+        if old_enough(&object) {
+            unused.push((kind, object));
+        } else {
+            young.push((kind, object));
         }
     }
     let bytes = unused.iter().map(|(_, object)| object.size).sum();

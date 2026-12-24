@@ -12,6 +12,10 @@ pub enum Format {
     Manifest,
     /// `servers/<server>/bucket.json`, which mcnet writes itself.
     BucketFiles,
+    /// `manifests/<server>/world.rules.json`.
+    WorldRules,
+    /// `servers/<server>/worlds.json`, which mcnet writes itself.
+    Worlds,
 }
 
 impl Format {
@@ -21,7 +25,8 @@ impl Format {
         match self {
             Format::Server => Some(crate::schema::SERVER_FILE),
             Format::Manifest => Some(crate::schema::MANIFEST_FILE),
-            Format::BucketFiles => None,
+            Format::WorldRules => Some(crate::schema::WORLDS_FILE),
+            Format::BucketFiles | Format::Worlds => None,
         }
     }
 }
@@ -32,6 +37,8 @@ impl fmt::Display for Format {
             Format::Server => "server",
             Format::Manifest => "manifest",
             Format::BucketFiles => "bucket files",
+            Format::WorldRules => "world rules",
+            Format::Worlds => "worlds",
         })
     }
 }

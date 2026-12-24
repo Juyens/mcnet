@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::model::{
-    BucketFiles, LoadError, Manifest, PluginName, Rule, Secret, Server, ServerName,
+    BucketFiles, LoadError, Manifest, PluginName, Rule, Secret, Server, ServerName, WorldRules,
+    Worlds,
 };
 
 /// The folder of the servers.
@@ -42,6 +43,11 @@ pub mod layout {
         format!("{}/{server}/bucket.json", super::SERVERS)
     }
 
+    /// The hashes of the server's worlds kept in the bucket.
+    pub fn worlds_file(server: &ServerName) -> String {
+        format!("{}/{server}/worlds.json", super::SERVERS)
+    }
+
     pub fn synced_file(server: &ServerName) -> String {
         format!("{}/{server}/files/{}", super::SERVERS, super::SYNCED)
     }
@@ -61,6 +67,11 @@ pub mod layout {
 
     pub fn rules_file(server: &ServerName) -> String {
         format!("{}/{server}/server.rules.json", super::MANIFESTS)
+    }
+
+    /// The worlds of the server that go to the bucket.
+    pub fn world_rules_file(server: &ServerName) -> String {
+        format!("{}/{server}/world.rules.json", super::MANIFESTS)
     }
 
     pub fn plugin_manifests_dir(server: &ServerName) -> String {
@@ -200,6 +211,29 @@ impl Network {
             return Ok(BucketFiles::default());
         }
         Ok(BucketFiles::load(&path)?)
+    }
+
+    /// Reads `manifests/<server>/world.rules.json`; empty when it does not
+    /// exist.
+    pub fn load_world_rules(&self, server: &ServerName) -> Result<WorldRules, Error> {
+        let rel = layout::world_rules_file(server);
+        self.check_path(&rel)?;
+        let path = self.path(&rel);
+        if !path.exists() {
+            return Ok(WorldRules::default());
+        }
+        Ok(WorldRules::load(&path)?)
+    }
+
+    /// Reads `servers/<server>/worlds.json`; empty when it does not exist.
+    pub fn load_worlds(&self, server: &ServerName) -> Result<Worlds, Error> {
+        let rel = layout::worlds_file(server);
+        self.check_path(&rel)?;
+        let path = self.path(&rel);
+        if !path.exists() {
+            return Ok(Worlds::default());
+        }
+        Ok(Worlds::load(&path)?)
     }
 
     /// Reads the server's rules: `server.rules.json`, then the manifest of

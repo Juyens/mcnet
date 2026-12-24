@@ -82,6 +82,10 @@ impl Source for MemoryStore {
     fn fetch_file(&self, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
         self.get(Kind::File, sha256)
     }
+
+    fn fetch_world(&self, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        self.get(Kind::World, sha256)
+    }
 }
 
 impl Store for MemoryStore {

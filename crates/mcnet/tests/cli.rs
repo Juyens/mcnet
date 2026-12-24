@@ -465,6 +465,65 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The hub built here replaces the one of production.
+#[test]
+fn a_world_goes_to_production_through_the_bucket() {
+    let stub = stub::Stub::start();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("network");
+    std::fs::write(temp.path().join("paper.jar"), b"paper").unwrap();
+    assert_eq!(mcnet(temp.path(), &["init", "network"]).0, 0);
+    let runtime = temp.path().join("paper.jar");
+    let mut add = vec!["server", "add", "survival", "--minecraft", "26.3"];
+    add.extend(["--runtime", runtime.to_str().unwrap()]);
+    assert_eq!(mcnet(&root, &add).0, 0);
+    let env = stub
+        .variables()
+        .map(|(name, value)| format!("{name}={value}"));
+    std::fs::write(root.join(".env"), env.join("\n")).unwrap();
+    let write = |path: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        &root.join("manifests/survival/world.rules.json"),
+        r#"{ "worldsVersion": 1, "worlds": [{ "name": "hub", "world": ["dimensions/minecraft/hub"] }] }"#,
+    );
+    let region = "world/dimensions/minecraft/hub/region/r.0.0.mca";
+    write(&root.join("servers/survival/files").join(region), "new hub");
+    let production = temp.path().join("production");
+    write(&production.join("survival").join(region), "old hub");
+
+    let (code, _, stderr) = mcnet_all(&root, &["upload", "world", "hub"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("Uploaded world hub of survival (1 file, "),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Created servers/survival/worlds.json"),
+        "{stderr}"
+    );
+    assert_eq!(
+        mcnet(&root, &["upload", "world", "hub"]).1,
+        "the bucket already has this world\n"
+    );
+    let (_, stdout, _) = mcnet_all(&root, &["bucket", "list"]);
+    assert!(stdout.contains("\nWorlds: 1 file, "), "{stdout}");
+
+    let mut install = vec!["world", "install", "hub"];
+    install.extend(["--to", production.to_str().unwrap()]);
+    let (code, _, stderr) = mcnet_all(&root, &install);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("Installed world hub in survival from the bucket (1 file)"),
+        "{stderr}"
+    );
+    let installed = std::fs::read(production.join("survival").join(region)).unwrap();
+    assert_eq!(installed, b"new hub");
+    assert!(production.join(".world-backups/survival").is_dir());
+}
+
 /// Two clones of a network share a model that never enters Git.
 #[test]
 fn bucket_files_travel_between_clones() {

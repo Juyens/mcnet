@@ -59,7 +59,9 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
         Command::Plugin(command) => plugin::run(command, global),
         Command::Rules(command) => rules::run(command, global),
         Command::Run(arguments) => run::run(arguments, global),
-        Command::Upload { .. } | Command::Fetch { .. } => transfer::run(command, global),
+        Command::Upload { .. } | Command::Fetch { .. } | Command::World(_) => {
+            transfer::run(command, global)
+        }
         Command::Bucket(command) => bucket::run(command, global),
         Command::Deploy { .. } => deploy::run(command, global),
         Command::Validate { servers, topics } => validate::run(servers, topics, global),

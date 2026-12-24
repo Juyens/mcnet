@@ -25,14 +25,14 @@ pub struct ListRequest {
 /// An object of the bucket under one of its names in the network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
-    /// Relative to `files/`.
+    /// Relative to `files/`, or the name of a world.
     pub path: String,
     /// The servers that have it at this path.
     pub servers: Vec<ServerName>,
     pub sha256: Sha256,
     pub size: u64,
-    /// The `bucket` rule that keeps it out of Git; `None` for a jar, and for
-    /// a file whose rule is gone.
+    /// The `bucket` rule that keeps it out of Git; `None` for a jar, a
+    /// world, and a file whose rule is gone.
     pub rule: Option<String>,
 }
 
@@ -53,6 +53,8 @@ pub struct Listing {
     pub path: Option<String>,
     pub jars: Vec<Entry>,
     pub files: Vec<Entry>,
+    /// The worlds, by name; empty when a folder was asked for.
+    pub worlds: Vec<Entry>,
     /// What `bucket prune` could delete. `None` when only a part of the
     /// network was asked for.
     pub unused: Option<Vec<Unused>>,
@@ -149,6 +151,7 @@ pub fn list(
     };
     let listing = crate::progress::task("Listing", "the bucket", None);
     let (stored_jars, stored_files) = (by_hash(Kind::Jar)?, by_hash(Kind::File)?);
+    let stored_worlds = by_hash(Kind::World)?;
     drop(listing);
 
     let mut used = BTreeSet::new();
@@ -163,7 +166,17 @@ pub fn list(
         }
     }
     let mut files = Entries::default();
+    let mut worlds = Entries::default();
     for name in network.select(None)? {
+        for (world, sha256) in network.load_worlds(&name)?.worlds() {
+            used.insert((Kind::World, sha256.clone()));
+            if let Some(object) = stored_worlds.get(sha256)
+                && path.is_none()
+                && server.as_ref().is_none_or(|server| *server == name)
+            {
+                worlds.add(world.as_str(), &name, object, None);
+            }
+        }
         let recorded = network.load_bucket_files(&name)?;
         if recorded.files().is_empty() {
             continue;
@@ -183,7 +196,12 @@ pub fn list(
             }
         }
     }
-    let unused = [(Kind::Jar, stored_jars), (Kind::File, stored_files)]
+    let stored = [
+        (Kind::Jar, stored_jars),
+        (Kind::File, stored_files),
+        (Kind::World, stored_worlds),
+    ];
+    let unused = stored
         .into_iter()
         .flat_map(|(kind, objects)| objects.into_values().map(move |object| (kind, object)))
         .filter(|(kind, object)| !used.contains(&(*kind, object.sha256.clone())))
@@ -196,6 +214,7 @@ pub fn list(
         unused: (server.is_none() && path.is_none()).then_some(unused),
         jars: jars.sorted(),
         files: files.sorted(),
+        worlds: worlds.sorted(),
         server,
         path,
     };

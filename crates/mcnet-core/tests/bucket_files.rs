@@ -76,7 +76,8 @@ fn upload_request() -> UploadRequest {
         server: None,
         force: false,
         skip: false,
-        private_only: true,
+        all_jars: false,
+        files: true,
         dry_run: false,
     }
 }
@@ -118,6 +119,17 @@ fn codes(report: &Report, level: Level) -> Vec<&'static str> {
         .filter(|item| item.level == level)
         .map(|item| item.code.as_str())
         .collect()
+}
+
+#[test]
+fn an_upload_of_only_jars_leaves_the_files() {
+    let (author, store) = (author(), MemoryStore::new());
+    let mut request = upload_request();
+    request.files = false;
+    let report = upload(&author.network, &store, &request).unwrap();
+    assert_eq!(codes(&report, Level::Change), ["upload"]);
+    assert_eq!(store.list(Kind::File).unwrap().len(), 0);
+    assert!(!author.exists(RECORD));
 }
 
 #[test]

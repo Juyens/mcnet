@@ -13,9 +13,10 @@ Commands:
   plugin    List, add, update or remove the plugins of a server
   rules     Regenerate or explain the rules of a server
   run       Start a server with its secrets filled in from the .env
-  upload    Upload the pinned jars and bucket files the bucket does not have
+  upload    Upload the jars without a url and the bucket files the bucket does not have
   fetch     Put in place the jars and bucket files that are missing or out of date
   bucket    See, list or clean up the bucket
+  world     Install a world from the bucket in a server folder
   deploy    Build servers for production from a network folder or a Git url
   validate  Check the network without changing it
   upgrade   Replace this mcnet with the latest release

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mcnet worlds",
+  "description": "The worlds of a server that go to the bucket. A world that is not here is never uploaded or replaced.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "$ref": "#/$defs/Text"
+    },
+    "worlds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/World"
+      }
+    },
+    "worldsVersion": {
+      "const": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "worldsVersion",
+    "worlds"
+  ],
+  "$defs": {
+    "RelPath": {
+      "description": "Path relative to files/, with / separators.",
+      "type": "string",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      },
+      "pattern": "^[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "World": {
+      "description": "A world and everything that travels with it. Each path is a folder or a file, and installing the world replaces it whole.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "Other paths of the world, relative to files/, such as the regions of a plugin.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelPath"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/WorldName"
+        },
+        "note": {
+          "$ref": "#/$defs/Text"
+        },
+        "world": {
+          "description": "Paths inside the folder that level-name gives in server.properties, such as dimensions/minecraft/hub.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelPath"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "WorldName": {
+      "description": "World name: up to 32 lowercase letters, digits, - and _, starting with a letter or digit.",
+      "type": "string",
+      "not": {
+        "pattern": "^(con|prn|aux|nul|com[0-9]|lpt[0-9])$"
+      },
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+    }
+  }
+}

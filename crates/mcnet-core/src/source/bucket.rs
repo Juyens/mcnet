@@ -153,8 +153,8 @@ fn check_settings(endpoint: &str, bucket: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A [`Store`] in an S3-compatible bucket, with keys `jars/<sha256>.jar`
-/// and `files/<sha256>`.
+/// A [`Store`] in an S3-compatible bucket, with keys `jars/<sha256>.jar`,
+/// `files/<sha256>` and `worlds/<sha256>.zip`.
 pub struct BucketStore {
     bucket: Box<Bucket>,
     config: BucketConfig,
@@ -264,6 +264,10 @@ impl Source for BucketStore {
 
     fn fetch_file(&self, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
         self.get(Kind::File, sha256)
+    }
+
+    fn fetch_world(&self, sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        self.get(Kind::World, sha256)
     }
 }
 

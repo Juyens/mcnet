@@ -2,8 +2,8 @@
 //!
 //! A [`Source`] may hold them; a [`Store`] is a source mcnet can also
 //! write to. The core knows the sources only through these traits and
-//! checks the hash of what they return once, in [`obtain`] and
-//! [`obtain_file`].
+//! checks the hash of what they return once, in [`obtain`],
+//! [`obtain_file`] and [`obtain_world`].
 
 mod bucket;
 mod local;
@@ -62,19 +62,28 @@ pub trait Source: Sync {
     fn fetch_file(&self, _sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
         Ok(None)
     }
+
+    /// The zip of a world, or `None` when this source does not have it.
+    fn fetch_world(&self, _sha256: &Sha256) -> Result<Option<Vec<u8>>, SourceError> {
+        Ok(None)
+    }
 }
 
-/// What an object of a store is. The two are kept apart: each `prune`
-/// knows which hashes of its kind are in use.
+/// What an object of a store is. They are kept apart: `prune` knows which
+/// hashes of each kind are in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// A file pinned in a `server.json`.
     Jar,
     /// A file a `bucket` rule keeps out of Git, listed in a `bucket.json`.
     File,
+    /// The zip of a world, listed in a `worlds.json`.
+    World,
 }
 
 impl Kind {
+    pub const ALL: [Self; 3] = [Self::Jar, Self::File, Self::World];
+
     /// The key of an object in a bucket.
     pub fn key(self, sha256: &Sha256) -> String {
         let (prefix, suffix) = self.affixes();
@@ -85,6 +94,7 @@ impl Kind {
         match self {
             Kind::Jar => ("jars/", ".jar"),
             Kind::File => ("files/", ""),
+            Kind::World => ("worlds/", ".zip"),
         }
     }
 }
@@ -127,6 +137,11 @@ pub fn obtain(sources: &[&dyn Source], pin: &Pin) -> Obtained {
 /// Like [`obtain`], for a bucket file.
 pub fn obtain_file(sources: &[&dyn Source], hash: &Sha256) -> Obtained {
     ask(sources, hash, |source| source.fetch_file(hash))
+}
+
+/// Like [`obtain`], for the zip of a world.
+pub fn obtain_world(sources: &[&dyn Source], hash: &Sha256) -> Obtained {
+    ask(sources, hash, |source| source.fetch_world(hash))
 }
 
 fn ask(
