@@ -12,6 +12,7 @@ pub mod server;
 mod stored;
 pub mod upgrade;
 pub mod validate;
+pub mod world;
 
 /// A question for the user before a destructive change.
 #[derive(Debug, Clone, PartialEq, Eq)]

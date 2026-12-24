@@ -7,12 +7,14 @@ use schemars::generate::SchemaSettings;
 use schemars::transform::RecursiveTransform;
 use schemars::{JsonSchema, Schema};
 
-use crate::model::{Manifest, Server};
+use crate::model::{Manifest, Server, WorldRules};
 
 /// The file name of the `server.json` schema.
 pub const SERVER_FILE: &str = "server.schema.json";
 /// The file name of the manifest schema.
 pub const MANIFEST_FILE: &str = "manifest.schema.json";
+/// The file name of the `world.rules.json` schema.
+pub const WORLDS_FILE: &str = "worlds.schema.json";
 
 /// The schema of `server.json`.
 pub fn server() -> Schema {
@@ -24,11 +26,17 @@ pub fn manifest() -> Schema {
     generate::<Manifest>()
 }
 
+/// The schema of `world.rules.json`.
+pub fn worlds() -> Schema {
+    generate::<WorldRules>()
+}
+
 /// Every schema with its file name and text, as written to `schema/`.
-pub fn files() -> [(&'static str, String); 2] {
+pub fn files() -> [(&'static str, String); 3] {
     [
         (SERVER_FILE, to_text(&server())),
         (MANIFEST_FILE, to_text(&manifest())),
+        (WORLDS_FILE, to_text(&worlds())),
     ]
 }
 

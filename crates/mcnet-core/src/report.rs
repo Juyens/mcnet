@@ -82,7 +82,8 @@ pub enum Code {
     JarMissing,
     /// An unused jar `prune` keeps because it was uploaded recently.
     JarYoung,
-    /// A file of a `bucket` rule changed on this machine and not uploaded.
+    /// A file of a `bucket` rule changed on this machine and not uploaded,
+    /// or a declared world that never was.
     NotUploaded,
     /// A file of `bucket.json` that is not there.
     FileMissing,
@@ -90,7 +91,8 @@ pub enum Code {
     FileOutdated,
     /// A bucket file changed both here and in the network.
     FileConflict,
-    /// A file of `bucket.json` the bucket does not have.
+    /// A file of `bucket.json` or a world of `worlds.json` the bucket does
+    /// not have.
     FileNotInBucket,
     /// Objects of the bucket no server uses.
     BucketUnused,
@@ -156,6 +158,8 @@ pub enum Code {
     Write,
     /// A server built for production.
     Deploy,
+    /// A world put in place.
+    Install,
     /// A source folder with changes not committed.
     Uncommitted,
 }
@@ -207,6 +211,7 @@ impl Code {
             Code::Update => "update",
             Code::Write => "write",
             Code::Deploy => "deploy",
+            Code::Install => "install",
             Code::Uncommitted => "uncommitted",
         }
     }
@@ -227,6 +232,7 @@ impl Code {
             Code::Update => ("Updated", "Would update"),
             Code::Write => ("Wrote", "Would write"),
             Code::Deploy => ("Deployed", "Would deploy"),
+            Code::Install => ("Installed", "Would install"),
             _ => return None,
         })
     }

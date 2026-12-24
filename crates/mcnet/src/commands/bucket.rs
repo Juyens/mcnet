@@ -87,7 +87,10 @@ fn show_status(status: &Status) -> String {
 /// The listing for people: jars one by one and files by rule, or one level
 /// of the folder asked for. With `full`, every file has its line.
 fn describe(bucket: &str, listing: &Listing, full: bool) -> String {
-    let all = || listing.jars.iter().chain(&listing.files);
+    let all = || {
+        let jars_and_files = listing.jars.iter().chain(&listing.files);
+        jars_and_files.chain(&listing.worlds)
+    };
     // Whose each file is only matters when there is more than one server.
     let servers: BTreeSet<_> = all().flat_map(|entry| &entry.servers).collect();
     let several = servers.len() > 1;
@@ -132,6 +135,11 @@ fn describe(bucket: &str, listing: &Listing, full: bool) -> String {
         } else {
             table(&mut text, &groups(&listing.by_rule()));
         }
+    }
+    if !listing.worlds.is_empty() {
+        let total = total(listing.worlds.len(), stored_size(&listing.worlds));
+        let _ = writeln!(text, "\nWorlds: {total}");
+        table(&mut text, &entries(&listing.worlds));
     }
     if !unused.is_empty() {
         let total = total(unused.len(), unused_size);

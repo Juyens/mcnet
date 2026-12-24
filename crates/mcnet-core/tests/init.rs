@@ -24,6 +24,7 @@ fn creates_the_layout() {
             (Code::Create, "manifests/.gitkeep".to_owned()),
             (Code::Create, "schema/server.schema.json".to_owned()),
             (Code::Create, "schema/manifest.schema.json".to_owned()),
+            (Code::Create, "schema/worlds.schema.json".to_owned()),
             (Code::Create, ".gitignore".to_owned()),
             (Code::Create, ".gitattributes".to_owned()),
             (Code::Create, ".env.example".to_owned()),
@@ -70,7 +71,7 @@ fn a_dry_run_writes_nothing() {
     })
     .unwrap();
     assert!(report.is_dry_run());
-    assert_eq!(changes(&report).len(), 7);
+    assert_eq!(changes(&report).len(), 8);
     assert!(!root.exists());
 }
 

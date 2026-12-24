@@ -16,6 +16,7 @@ fn at_once(kind: Kind) -> usize {
     match kind {
         Kind::Jar => 4,
         Kind::File => 16,
+        Kind::World => 1,
     }
 }
 

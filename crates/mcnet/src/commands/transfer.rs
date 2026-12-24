@@ -1,27 +1,47 @@
-//! `mcnet upload` and `fetch`.
+//! `mcnet upload`, `fetch` and `world install`.
 
 use mcnet_core::ops::bucket::{FetchRequest, UploadRequest, fetch, upload};
+use mcnet_core::ops::world::{InstallRequest, UploadWorldRequest, install, upload_world};
 use mcnet_core::report::{Level, Report};
 use mcnet_core::source::{Source, UrlSource};
 
 use super::{Output, network, open_bucket, require_bucket};
-use crate::cli::{Command, GlobalOptions};
+use crate::cli::{Command, GlobalOptions, UploadTarget, WorldCommand};
 
 pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> {
     let network = network(global)?;
     match command {
         Command::Upload {
-            servers,
-            force,
-            skip,
-            private_only,
+            target:
+                Some(UploadTarget::World {
+                    name,
+                    server,
+                    force,
+                }),
+            ..
         } => {
             let (store, _) = require_bucket(&network)?;
-            let request = UploadRequest {
-                server: servers.server.clone(),
+            let request = UploadWorldRequest {
+                world: name.clone(),
+                server: server.clone(),
                 force: *force,
-                skip: *skip,
-                private_only: *private_only,
+                dry_run: global.dry_run,
+            };
+            let report = upload_world(&network, &store, &request)?;
+            Ok(with_nothing(report, "the bucket already has this world\n"))
+        }
+        Command::Upload { target, options } => {
+            let (store, _) = require_bucket(&network)?;
+            let (options, all_jars, files) = match target {
+                Some(UploadTarget::Plugins { all, options }) => (options, *all, false),
+                _ => (options, false, true),
+            };
+            let request = UploadRequest {
+                server: options.servers.server.clone(),
+                force: options.force,
+                skip: options.skip,
+                all_jars,
+                files,
                 dry_run: global.dry_run,
             };
             let report = upload(&network, &store, &request)?;
@@ -42,6 +62,16 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
             };
             let report = fetch(&network, &sources, &request)?;
             Ok(with_nothing(report, "nothing to fetch\n"))
+        }
+        Command::World(WorldCommand::Install { name, to, server }) => {
+            let (store, _) = require_bucket(&network)?;
+            let request = InstallRequest {
+                world: name.clone(),
+                server: server.clone(),
+                to: to.clone(),
+                dry_run: global.dry_run,
+            };
+            Ok(Output::report(install(&network, &store, &request)?))
         }
         _ => unreachable!("only transfers come here"),
     }

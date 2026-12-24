@@ -46,6 +46,20 @@ checked_string!(
 );
 
 checked_string!(
+    /// The name of a world in `world.rules.json`, for commands and for the
+    /// folder of its backups.
+    WorldName,
+    "world name",
+    check_server_name,
+    json_schema!({
+        "description": "World name: up to 32 lowercase letters, digits, - and _, starting with a letter or digit.",
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+        "not": { "pattern": "^(con|prn|aux|nul|com[0-9]|lpt[0-9])$" }
+    })
+);
+
+checked_string!(
     /// The name of a plugin: also the file name of its manifest,
     /// `manifests/<server>/plugins/<name>.json`.
     PluginName,

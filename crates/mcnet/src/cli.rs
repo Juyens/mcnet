@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mcnet_core::model::{PluginName, RelPath, ServerName, Text};
+use mcnet_core::model::{PluginName, RelPath, ServerName, Text, WorldName};
 use mcnet_core::report::Topic;
 
 /// Describe a Minecraft server network in Git and deploy it
@@ -79,20 +79,16 @@ pub enum Command {
     Rules(RulesCommand),
     /// Start a server with its secrets filled in from the .env
     Run(RunArgs),
-    /// Upload the pinned jars and bucket files the bucket does not have
+    /// Upload the jars without a url and the bucket files the bucket does not
+    /// have
+    ///
+    /// Worlds are only uploaded by name, with mcnet upload world.
+    #[command(args_conflicts_with_subcommands = true)]
     Upload {
+        #[command(subcommand)]
+        target: Option<UploadTarget>,
         #[command(flatten)]
-        servers: ServerSelection,
-        /// Upload again what is already there, and share this machine's copy of
-        /// bucket files that also changed elsewhere
-        #[arg(long, conflicts_with = "skip")]
-        force: bool,
-        /// Leave out what cannot be uploaded instead of failing
-        #[arg(long)]
-        skip: bool,
-        /// Leave out jars with a url, which can be downloaded again
-        #[arg(long)]
-        private_only: bool,
+        options: UploadOptions,
     },
     /// Put in place the jars and bucket files that are missing or out of date
     Fetch {
@@ -105,6 +101,9 @@ pub enum Command {
     /// See, list or clean up the bucket
     #[command(subcommand)]
     Bucket(BucketCommand),
+    /// Install a world from the bucket in a server folder
+    #[command(subcommand)]
+    World(WorldCommand),
     /// Build servers for production from a network folder or a Git url
     Deploy {
         /// The network's folder, or the url of its repository
@@ -292,6 +291,62 @@ pub enum RulesCommand {
     },
 }
 
+/// What `mcnet upload` uploads when it is not everything.
+#[derive(Debug, Subcommand)]
+pub enum UploadTarget {
+    /// Upload only the pinned jars, those without a url
+    Plugins {
+        /// Also the jars with a url, which can be downloaded again
+        #[arg(long)]
+        all: bool,
+        #[command(flatten)]
+        options: UploadOptions,
+    },
+    /// Upload a world of world.rules.json as a zip, with the server stopped
+    World {
+        /// The name of the world in world.rules.json
+        name: WorldName,
+        /// The server [default: the only one that declares the world]
+        #[arg(long, value_name = "SERVER")]
+        server: Option<ServerName>,
+        /// Upload it again even when the bucket already has it
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// The options shared by the uploads of jars and bucket files.
+#[derive(Debug, Args)]
+pub struct UploadOptions {
+    #[command(flatten)]
+    pub servers: ServerSelection,
+    /// Upload again what is already there, and share this machine's copy of
+    /// bucket files that also changed elsewhere
+    #[arg(long, conflicts_with = "skip")]
+    pub force: bool,
+    /// Leave out what cannot be uploaded instead of failing
+    #[arg(long)]
+    pub skip: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorldCommand {
+    /// Replace a world of a stopped server with the uploaded one
+    ///
+    /// The world that was there is moved to .world-backups in the folder of
+    /// --to.
+    Install {
+        /// The name of the world in world.rules.json
+        name: WorldName,
+        /// The folder that has one folder per server, as in mcnet deploy
+        #[arg(long, value_name = "FOLDER")]
+        to: PathBuf,
+        /// The server [default: the only one that declares the world]
+        #[arg(long, value_name = "SERVER")]
+        server: Option<ServerName>,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 pub enum BucketCommand {
     /// Show what the bucket holds, with each folder of files in one line
@@ -393,11 +448,16 @@ impl Command {
             Command::Rules(RulesCommand::Sync { .. }) => "rules sync",
             Command::Rules(RulesCommand::Explain { .. }) => "rules explain",
             Command::Run(_) => "run",
+            Command::Upload {
+                target: Some(UploadTarget::World { .. }),
+                ..
+            } => "upload world",
             Command::Upload { .. } => "upload",
             Command::Fetch { .. } => "fetch",
             Command::Bucket(BucketCommand::List { .. }) => "bucket list",
             Command::Bucket(BucketCommand::Status) => "bucket status",
             Command::Bucket(BucketCommand::Prune { .. }) => "bucket prune",
+            Command::World(WorldCommand::Install { .. }) => "world install",
             Command::Deploy { .. } => "deploy",
             Command::Validate { .. } => "validate",
             Command::Upgrade => "upgrade",
@@ -440,6 +500,30 @@ mod tests {
         };
         assert_eq!(servers.len(), 2);
         assert!(App::try_parse_from(["mcnet", "deploy", "net", "--to", "out"]).is_err());
+    }
+
+    #[test]
+    fn upload_takes_everything_or_one_target() {
+        let parse = |arguments: &[&str]| {
+            App::try_parse_from(["mcnet", "upload"].iter().chain(arguments)).map(|app| app.command)
+        };
+        assert!(matches!(
+            parse(&["--server", "survival", "--skip"]),
+            Ok(Command::Upload { target: None, .. })
+        ));
+        let Ok(Command::Upload {
+            target: Some(UploadTarget::Plugins { all, options }),
+            ..
+        }) = parse(&["plugins", "--all", "--force", "--dry-run"])
+        else {
+            panic!("expected upload plugins");
+        };
+        assert!(all && options.force);
+        assert_eq!(parse(&["world", "hub"]).unwrap().name(), "upload world");
+        // An option of the whole upload would be lost before a target.
+        assert!(parse(&["--force", "plugins"]).is_err());
+        assert!(parse(&["world"]).is_err());
+        assert!(parse(&["world", "../hub"]).is_err());
     }
 
     #[test]
