@@ -1,12 +1,15 @@
 //! `mcnet upload`, `fetch` and `world install`.
 
-use mcnet_core::ops::bucket::{FetchRequest, UploadRequest, fetch, upload};
+use mcnet_core::network::Network;
+use mcnet_core::ops::bucket::{UploadRequest, upload};
+use mcnet_core::ops::sync::{SyncRequest, sync};
 use mcnet_core::ops::world::{InstallRequest, UploadWorldRequest, install, upload_world};
 use mcnet_core::report::{Level, Report};
 use mcnet_core::source::{Source, UrlSource};
 
 use super::{Output, network, open_bucket, require_bucket};
 use crate::cli::{Command, GlobalOptions, UploadTarget, WorldCommand};
+use crate::prompt::TerminalConfirm;
 
 pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> {
     let network = network(global)?;
@@ -47,20 +50,19 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
             let report = upload(&network, &store, &request)?;
             Ok(with_nothing(report, "nothing to upload\n"))
         }
-        Command::Fetch { servers, force } => {
-            let bucket = open_bucket(&network)?;
-            let url = UrlSource::new();
-            let mut sources: Vec<&dyn Source> = Vec::new();
-            if let Some((store, _)) = &bucket {
-                sources.push(store);
-            }
-            sources.push(&url);
-            let request = FetchRequest {
+        Command::Fetch {
+            servers,
+            force,
+            yes,
+        } => {
+            let request = SyncRequest {
                 server: servers.server.clone(),
                 force: *force,
+                keep_changed: false,
+                yes: *yes,
                 dry_run: global.dry_run,
             };
-            let report = fetch(&network, &sources, &request)?;
+            let report = bring_up_to_date(&network, &request, global)?;
             Ok(with_nothing(report, "nothing to fetch\n"))
         }
         Command::World(WorldCommand::Install { name, to, server }) => {
@@ -75,6 +77,27 @@ pub fn run(command: &Command, global: &GlobalOptions) -> anyhow::Result<Output> 
         }
         _ => unreachable!("only transfers come here"),
     }
+}
+
+/// Fetches from the bucket, when there is one, and from the urls.
+pub fn bring_up_to_date(
+    network: &Network,
+    request: &SyncRequest,
+    global: &GlobalOptions,
+) -> anyhow::Result<Report> {
+    let bucket = open_bucket(network)?;
+    let url = UrlSource::new();
+    let mut sources: Vec<&dyn Source> = Vec::new();
+    if let Some((store, _)) = &bucket {
+        sources.push(store);
+    }
+    sources.push(&url);
+    Ok(sync(
+        network,
+        &sources,
+        request,
+        &TerminalConfirm::new(global),
+    )?)
 }
 
 /// Says so on stdout when a command that succeeded had nothing to change.

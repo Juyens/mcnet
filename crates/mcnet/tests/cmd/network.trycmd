@@ -169,15 +169,19 @@ error: .env.example is not a .jar file
 
 $ mcnet run --server survival --dry-run -- ./start.sh
 ? failed
-error[jar-missing]: the pinned file is not there
+warning[gitignore-stale]: the .gitignore does not match the rules
+  --> servers/survival/files/.gitignore
+   = help: run mcnet rules sync --server survival
+
+error[jar-missing]: cannot get the pinned file: the url: cannot download http://127.0.0.1:1/paper.jar: io: [..]
   --> servers/survival/files/paper.jar
-   = help: put the pinned file in place, or pass --allow-missing
+   = help: upload it from a machine that has it, or give the pin a url
 
-error[jar-missing]: the pinned file is not there
+error[jar-missing]: cannot get the pinned file
   --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
-   = help: put the pinned file in place, or pass --allow-missing
+   = help: upload it from a machine that has it, or give the pin a url
 
-error: run failed: 2 errors
+error: run failed: 2 errors, 1 warning
 
 $ mcnet run --server survival --dry-run --allow-missing -- ./start.sh
 ? failed
@@ -201,12 +205,19 @@ warning[gitignore-stale]: the .gitignore does not match the rules
 
 $ mcnet run --server survival
 ? failed
-error: the following required arguments were not provided:
-  <COMMAND>...
+warning[gitignore-stale]: the .gitignore does not match the rules
+  --> servers/survival/files/.gitignore
+   = help: run mcnet rules sync --server survival
 
-Usage: mcnet[EXE] run --server <NAME> -- <COMMAND>...
+error[jar-missing]: cannot get the pinned file: the url: cannot download http://127.0.0.1:1/paper.jar: io: [..]
+  --> servers/survival/files/paper.jar
+   = help: upload it from a machine that has it, or give the pin a url
 
-For more information, try '--help'.
+error[jar-missing]: cannot get the pinned file
+  --> servers/survival/files/plugins/LuckPerms-Bukkit-5.5.95.jar
+   = help: upload it from a machine that has it, or give the pin a url
+
+error: run failed: 2 errors, 1 warning
 
 $ mcnet bucket status
 ? failed

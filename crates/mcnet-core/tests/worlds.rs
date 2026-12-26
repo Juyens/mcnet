@@ -93,7 +93,7 @@ fn install_request(fixture: &Fixture, name: &str) -> InstallRequest {
     InstallRequest {
         world: world(name),
         server: None,
-        to: fixture.outside("production"),
+        to: Some(fixture.outside("production")),
         dry_run: false,
     }
 }

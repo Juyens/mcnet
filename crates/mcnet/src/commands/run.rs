@@ -1,5 +1,6 @@
-//! `mcnet run`: the core fills in the secrets and puts them back; this
-//! module starts the process and keeps mcnet alive until it ends.
+//! `mcnet run`: the core brings the server up to date, fills in the secrets
+//! and puts them back; this module starts the process and keeps mcnet alive
+//! until it ends.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -9,8 +10,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use anstream::AutoStream;
 use anyhow::anyhow;
 use mcnet_core::Error;
+use mcnet_core::lock;
+use mcnet_core::model::ServerName;
+use mcnet_core::network::{Network, layout};
 use mcnet_core::ops::run::{Launch, RunRequest, run as run_server};
 
+use mcnet_core::ops::sync::SyncRequest;
+use mcnet_core::report::{Code, Level, Report};
+
+use super::transfer::bring_up_to_date;
 use super::{Output, network, process_environment};
 use crate::cli::{GlobalOptions, RunArgs};
 use crate::render;
@@ -23,6 +31,47 @@ static CHILD: AtomicU32 = AtomicU32::new(0);
 pub fn run(arguments: &RunArgs, global: &GlobalOptions) -> anyhow::Result<Output> {
     let network = network(global)?;
     let options = render::Options::from(global);
+    let server = match &arguments.server {
+        Some(server) => server.clone(),
+        None => only_server(&network)?,
+    };
+    let mut fetched = None;
+    if !arguments.allow_missing {
+        if !arguments.force {
+            lock::ensure_stopped(&network, &server)?;
+        }
+        let request = SyncRequest {
+            server: Some(server.clone()),
+            force: arguments.force,
+            keep_changed: true,
+            yes: false,
+            dry_run: global.dry_run,
+        };
+        let found = bring_up_to_date(&network, &request, global)?;
+        let mut report = Report::new("run").dry_run(global.dry_run);
+        report.extend(found.items().iter().cloned());
+        // A dry run cannot start with files that were not written.
+        if !report.ok() || (global.dry_run && report.count(Level::Change) > 0) {
+            return Ok(Output::report(report));
+        }
+        // Starting the server says this one again.
+        let items = report.items().iter();
+        let items: Vec<_> = items
+            .filter(|item| item.code != Code::GitignoreStale)
+            .cloned()
+            .collect();
+        let mut report = Report::new("run");
+        report.extend(items);
+        if !options.json {
+            show(&report, options);
+        }
+        fetched = Some(report);
+    }
+    let command = if arguments.command.is_empty() {
+        start_script(&network, &server)?
+    } else {
+        arguments.command.clone()
+    };
     if !global.dry_run {
         // A signal must not end mcnet before the placeholders are back.
         // Ctrl+C reaches the server too, as it shares the terminal; the
@@ -31,8 +80,8 @@ pub fn run(arguments: &RunArgs, global: &GlobalOptions) -> anyhow::Result<Output
             .map_err(|error| anyhow!("cannot watch for Ctrl+C: {error}"))?;
     }
     let request = RunRequest {
-        server: arguments.server.clone(),
-        command: arguments.command.join(" "),
+        server,
+        command: command.join(" "),
         allow_missing: arguments.allow_missing,
         force: arguments.force,
         dry_run: global.dry_run,
@@ -41,19 +90,76 @@ pub fn run(arguments: &RunArgs, global: &GlobalOptions) -> anyhow::Result<Output
     let mut shown = 0;
     let outcome = run_server(&network, &request, |launch: &Launch<'_>| {
         if !options.json {
-            // What comes before the server's own output. A closed stderr
-            // must not stop the server from starting.
-            let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
-            let _ = render::items(launch.report, 0, options.verbosity, &mut stderr);
-            let _ = stderr.flush();
+            // What comes before the server's own output.
+            show(launch.report, options);
             shown = launch.report.items().len();
         }
-        start(&arguments.command, launch, options.json)
+        start(&command, launch, options.json)
     })?;
-    let mut output = Output::report(outcome.report);
+    let mut report = outcome.report;
+    if options.json
+        && let Some(fetched) = fetched
+    {
+        report.extend(fetched.items().iter().cloned());
+    }
+    let mut output = Output::report(report);
     output.code = outcome.code;
     output.shown = shown;
     Ok(output)
+}
+
+/// Writes a report to stderr. A closed one must not stop the server from
+/// starting.
+fn show(report: &Report, options: render::Options) {
+    let mut stderr = AutoStream::new(io::stderr().lock(), options.color);
+    let _ = render::items(report, 0, options.verbosity, &mut stderr);
+    let _ = stderr.flush();
+}
+
+fn only_server(network: &Network) -> Result<ServerName, Error> {
+    let mut servers = network.select(None)?;
+    if servers.len() == 1 {
+        return Ok(servers.remove(0));
+    }
+    let names: Vec<_> = servers.iter().map(ServerName::as_str).collect();
+    Err(if names.is_empty() {
+        Error::invalid(
+            "the network has no servers",
+            "add one with mcnet server add",
+        )
+    } else {
+        Error::invalid(
+            format!("the network has several servers: {}", names.join(", ")),
+            "pass --server <name>",
+        )
+    })
+}
+
+/// The command for the start script of the server on this system.
+fn start_script(network: &Network, server: &ServerName) -> Result<Vec<String>, Error> {
+    let (names, shell): (_, &[&str]) = if cfg!(windows) {
+        (["run.bat", "start.bat"], &["cmd", "/c"])
+    } else {
+        (["run.sh", "start.sh"], &["sh"])
+    };
+    let files = layout::files_dir(server);
+    let Some(script) = names
+        .into_iter()
+        .find(|name| network.path(&format!("{files}/{name}")).is_file())
+    else {
+        return Err(Error::invalid(
+            format!("{files}/ has no {}", names.join(" or ")),
+            format!("add one, or pass the command: mcnet run --server {server} -- <command>"),
+        ));
+    };
+    let mut command: Vec<String> = shell.iter().map(|&part| part.to_owned()).collect();
+    // The prefix finds it even when Windows does not look in the folder.
+    command.push(if cfg!(windows) {
+        format!(".\\{script}")
+    } else {
+        script.to_owned()
+    });
+    Ok(command)
 }
 
 fn on_signal() {
@@ -75,7 +181,7 @@ fn on_signal() {
 
 /// Starts the server and waits for it; returns its exit code.
 fn start(command: &[String], launch: &Launch<'_>, json: bool) -> Result<i32, Error> {
-    let (program, arguments) = command.split_first().expect("clap requires a command");
+    let (program, arguments) = command.split_first().expect("there is always a command");
     let program = resolve(program, &launch.dir);
     if INTERRUPTED.load(Ordering::SeqCst) {
         return Err(Error::Cancelled);

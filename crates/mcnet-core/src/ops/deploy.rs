@@ -33,9 +33,9 @@ use crate::report::{Code, Item, Report};
 use crate::source::{LocalSource, Source, obtain_files, obtain_pins};
 
 /// The folder of plugin jars, in a server folder.
-const PLUGINS: &str = "plugins";
+pub(super) const PLUGINS: &str = "plugins";
 /// Where `--overwrite` moves a plugin's other jars, inside `plugins/`.
-const OLD: &str = ".old";
+pub(super) const OLD: &str = ".old";
 
 /// The network to deploy, ready to read.
 pub struct Checkout {
@@ -839,7 +839,7 @@ fn plan_moves(planned: &mut Planned) -> Result<(), Error> {
 }
 
 /// `name`, or `<stem>.<n>.jar`, so that nothing in `dir` is overwritten.
-fn free_name(dir: &Path, name: &str, taken: &mut BTreeSet<String>) -> String {
+pub(super) fn free_name(dir: &Path, name: &str, taken: &mut BTreeSet<String>) -> String {
     let stem = &name[..name.len() - 4];
     let extension = &name[name.len() - 4..];
     let mut candidate = name.to_owned();
