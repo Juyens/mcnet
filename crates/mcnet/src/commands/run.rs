@@ -135,31 +135,49 @@ fn only_server(network: &Network) -> Result<ServerName, Error> {
     })
 }
 
-/// The command for the start script of the server on this system.
+/// The command for the start script of the server on this system: the one
+/// `server.json` names, or else the first with a usual name.
 fn start_script(network: &Network, server: &ServerName) -> Result<Vec<String>, Error> {
-    let (names, shell): (_, &[&str]) = if cfg!(windows) {
-        (["run.bat", "start.bat"], &["cmd", "/c"])
-    } else {
-        (["run.sh", "start.sh"], &["sh"])
-    };
     let files = layout::files_dir(server);
-    let Some(script) = names
-        .into_iter()
-        .find(|name| network.path(&format!("{files}/{name}")).is_file())
-    else {
-        return Err(Error::invalid(
-            format!("{files}/ has no {}", names.join(" or ")),
-            format!("add one, or pass the command: mcnet run --server {server} -- <command>"),
-        ));
-    };
-    let mut command: Vec<String> = shell.iter().map(|&part| part.to_owned()).collect();
-    // The prefix finds it even when Windows does not look in the folder.
-    command.push(if cfg!(windows) {
-        format!(".\\{script}")
+    let is_here = |script: &str| network.path(&format!("{files}/{script}")).is_file();
+    let loaded = network.load_server(server)?;
+    let script = if let Some(script) = loaded.start_script() {
+        if !is_here(script.as_str()) {
+            return Err(Error::invalid(
+                format!("{files}/{script} is not there"),
+                format!(
+                    "add it, or correct start in {}",
+                    layout::server_file(server)
+                ),
+            ));
+        }
+        script.as_str()
     } else {
-        script.to_owned()
-    });
-    Ok(command)
+        let (system, usual) = if cfg!(windows) {
+            ("windows", ["run.bat", "start.bat"])
+        } else {
+            ("linux", ["run.sh", "start.sh"])
+        };
+        usual
+            .into_iter()
+            .find(|name| is_here(name))
+            .ok_or_else(|| {
+                Error::invalid(
+                    format!("nothing says how to start {server}"),
+                    format!(
+                        "name its script in start.{system} of {}, or pass the command after --",
+                        layout::server_file(server)
+                    ),
+                )
+            })?
+    };
+    Ok(if cfg!(windows) {
+        // The prefix finds it even when Windows does not look in the folder.
+        let script = format!(".\\{}", script.replace('/', "\\"));
+        vec!["cmd".to_owned(), "/c".to_owned(), script]
+    } else {
+        vec!["sh".to_owned(), script.to_owned()]
+    })
 }
 
 fn on_signal() {

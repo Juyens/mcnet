@@ -398,8 +398,8 @@ pub struct RunArgs {
     #[arg(long)]
     pub force: bool,
     /// The command that starts the server, run in its files/ folder
-    /// [default: its run.bat or start.bat on Windows, and its run.sh or
-    /// start.sh elsewhere]
+    /// [default: the script of start in server.json, or else run.bat or
+    /// start.bat on Windows and run.sh or start.sh elsewhere]
     #[arg(last = true, value_name = "COMMAND")]
     pub command: Vec<String>,
 }

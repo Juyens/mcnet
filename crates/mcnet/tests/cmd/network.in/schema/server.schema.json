@@ -38,6 +38,10 @@
     },
     "serverVersion": {
       "const": 1
+    },
+    "start": {
+      "description": "Scripts that mcnet run starts the server with.",
+      "$ref": "#/$defs/Start"
     }
   },
   "additionalProperties": false,
@@ -138,6 +142,21 @@
     "Sha256": {
       "type": "string",
       "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "Start": {
+      "description": "The script that starts the server on each system.",
+      "type": "object",
+      "properties": {
+        "linux": {
+          "description": "Script for Linux and other Unix systems, such as run.sh. It is run with sh.",
+          "$ref": "#/$defs/RelPath"
+        },
+        "windows": {
+          "description": "Script for Windows, such as run.bat.",
+          "$ref": "#/$defs/RelPath"
+        }
+      },
+      "additionalProperties": false
     },
     "Text": {
       "type": "string",
