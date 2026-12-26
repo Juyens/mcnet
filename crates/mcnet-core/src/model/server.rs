@@ -47,11 +47,42 @@ pub struct Server {
     )]
     #[schemars(with = "Text")]
     loader: Option<Text>,
+    /// Scripts that mcnet run starts the server with.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[schemars(with = "Start")]
+    start: Option<Start>,
     /// Pinned files the server needs to start that are not plugins. Can be
     /// empty.
     runtime: Vec<Pin>,
     /// Pinned plugin jars. The folder in path is the jar's kind.
     plugins: Vec<Plugin>,
+}
+
+/// The script that starts the server on each system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    /// Script for Windows, such as run.bat.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[schemars(with = "RelPath")]
+    pub windows: Option<RelPath>,
+    /// Script for Linux and other Unix systems, such as run.sh. It is run
+    /// with sh.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[schemars(with = "RelPath")]
+    pub linux: Option<RelPath>,
 }
 
 /// A pinned file the server needs to start that is not a plugin, such as
@@ -122,6 +153,7 @@ impl Server {
             minecraft,
             proxy: false,
             loader: None,
+            start: None,
             runtime,
             plugins,
         };
@@ -176,6 +208,16 @@ impl Server {
     pub fn with_loader(mut self, loader: Option<Text>) -> Self {
         self.loader = loader;
         self
+    }
+
+    /// The script that starts the server on this system, when it is set.
+    pub fn start_script(&self) -> Option<&RelPath> {
+        let start = self.start.as_ref()?;
+        if cfg!(windows) {
+            start.windows.as_ref()
+        } else {
+            start.linux.as_ref()
+        }
     }
 
     pub fn runtime(&self) -> &[Pin] {
@@ -317,6 +359,26 @@ mod tests {
         let both = null.replace("null", r#""26.3", "proxy": true"#);
         let error = Server::from_json(&both).unwrap_err().to_string();
         assert!(error.contains("a proxy has no minecraft"), "{error}");
+    }
+
+    #[test]
+    fn each_system_has_its_start_script() {
+        let with = |start: &str| {
+            let text = server_json("").replace(r#""runtime""#, &format!("{start}, \"runtime\""));
+            Server::from_json(&text)
+        };
+        let server = with(r#""start": { "windows": "go.bat", "linux": "bin/go.sh" }"#).unwrap();
+        let script = if cfg!(windows) { "go.bat" } else { "bin/go.sh" };
+        assert_eq!(server.start_script().unwrap().as_str(), script);
+        assert_eq!(Server::from_json(&server.to_json()).unwrap(), server);
+        assert!(with(r#""start": {}"#).unwrap().start_script().is_none());
+        for wrong in [
+            r#""start": "go.bat""#,
+            r#""start": { "windows": "../go.bat" }"#,
+            r#""start": { "macos": "go.sh" }"#,
+        ] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

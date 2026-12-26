@@ -592,7 +592,10 @@ fn bucket_files_travel_between_clones() {
     let script = clone.join("servers/lobby/files").join(script);
     let (code, _, stderr) = mcnet_all(&clone, &["run"]);
     assert_eq!(code, 1);
-    assert!(stderr.contains("start."), "{stderr}");
+    assert!(
+        stderr.contains("nothing says how to start lobby"),
+        "{stderr}"
+    );
     std::fs::remove_file(clone.join(model)).unwrap();
     std::fs::write(&script, text).unwrap();
     let (code, stdout, stderr) = mcnet_all(&clone, &["run"]);
@@ -604,6 +607,32 @@ fn bucket_files_travel_between_clones() {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(report["data"]["server"], "lobby");
     std::fs::remove_file(script).unwrap();
+
+    // Any other name works once server.json says it.
+    let server = clone.join("servers/lobby/server.json");
+    let before = std::fs::read_to_string(&server).unwrap();
+    let named = before.replacen(
+        "\"runtime\"",
+        r#""start": { "windows": "bin/open it.bat", "linux": "bin/open it.sh" }, "runtime""#,
+        1,
+    );
+    std::fs::write(&server, named).unwrap();
+    let (code, _, stderr) = mcnet_all(&clone, &["run"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("correct start in"), "{stderr}");
+    let bin = clone.join("servers/lobby/files/bin");
+    std::fs::create_dir(&bin).unwrap();
+    let name = if cfg!(windows) {
+        "open it.bat"
+    } else {
+        "open it.sh"
+    };
+    std::fs::write(bin.join(name), text).unwrap();
+    let (code, stdout, stderr) = mcnet_all(&clone, &["run"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("a purchased model"), "{stdout} {stderr}");
+    std::fs::remove_dir_all(bin).unwrap();
+    std::fs::write(server, before).unwrap();
     assert_eq!(
         std::fs::read(clone.join(model)).unwrap(),
         b"a purchased model"
