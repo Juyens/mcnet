@@ -17,7 +17,9 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use super::bucket::listed;
-use super::{format_size, plural};
+use super::installed::Installed;
+use super::sync::{SyncRequest, can_change};
+use super::{Answer, Confirm, Prompt, format_size, plural};
 use crate::Error;
 use crate::jar::sha256;
 use crate::lock;
@@ -29,9 +31,7 @@ use crate::report::{Code, Item, Report};
 use crate::secrets::lookup;
 use crate::source::{Kind, Source, Store, obtain_world};
 
-/// Where the worlds that an install replaces go, next to the servers. It is
-/// not a valid server name.
-pub const BACKUPS: &str = ".world-backups";
+pub use crate::network::WORLD_BACKUPS as BACKUPS;
 
 const PROPERTIES: &str = "server.properties";
 
@@ -54,8 +54,9 @@ pub struct InstallRequest {
     pub world: WorldName,
     /// The only server that declares the world when `None`.
     pub server: Option<ServerName>,
-    /// The folder that holds one folder per server, as in a deploy.
-    pub to: PathBuf,
+    /// The folder that holds one folder per server, as in a deploy. The
+    /// server of the network itself when `None`.
+    pub to: Option<PathBuf>,
     /// Check everything, also the zip, while the server may be running.
     pub dry_run: bool,
 }
@@ -207,6 +208,9 @@ pub fn upload_world(
         Worlds::new(recorded).to_json(),
     )?;
     plan.apply(&mut report)?;
+    if !request.dry_run {
+        remember(network, &server, &world.name, &hash)?;
+    }
     set_data(
         &mut report,
         &WorldData {
@@ -317,9 +321,21 @@ fn pack(network: &Network, files: &BTreeMap<String, String>) -> Result<Vec<u8>, 
     Ok(packed.into_inner())
 }
 
-/// Replaces a world of a server in `<to>/<server>/` with the uploaded one.
-/// Everything is checked and unpacked before the first change, and a failure
-/// puts the previous world back.
+/// Remembers which version of a world this machine has.
+fn remember(
+    network: &Network,
+    server: &ServerName,
+    world: &WorldName,
+    hash: &Sha256,
+) -> Result<(), Error> {
+    let mut installed = Installed::load(network, server);
+    installed.worlds.insert(world.clone(), hash.clone());
+    installed.save(network, server)
+}
+
+/// Replaces a world of a server in `<to>/<server>/`, or of the network, with
+/// the uploaded one. Everything is checked and unpacked before the first
+/// change, and a failure puts the previous world back.
 pub fn install(
     network: &Network,
     source: &dyn Source,
@@ -334,52 +350,111 @@ pub fn install(
             format!("run mcnet upload world {name} and commit worlds.json"),
         )
     })?;
-    let target = request.to.join(server.as_str());
-    if !target.is_dir() {
+    let target = match &request.to {
+        Some(to) => Target::deployed(to, &server),
+        None => Target::network(network, &server)?,
+    };
+    if !target.folder.is_dir() {
         return Err(Error::invalid(
-            format!("there is no server in {}", target.display()),
+            format!("there is no server in {}", target.folder.display()),
             "deploy the server first, or check --to",
         ));
     }
-    if !request.dry_run {
-        check_stopped(&server, &target)?;
+    let mut report = Report::new("world install").dry_run(request.dry_run);
+    let data = put(&server, &world, hash, &[source], &target, &mut report)?;
+    if request.to.is_none() && !request.dry_run {
+        remember(network, &server, name, hash)?;
     }
-    let level = level_name(&target)?;
-    let places = places(&world, &level);
+    set_data(&mut report, &data);
+    Ok(report)
+}
+
+/// A server folder that gets a world, and where its previous one goes.
+struct Target {
+    folder: PathBuf,
+    /// The folder that `backups` is relative to.
+    base: PathBuf,
+    backups: String,
+}
+
+impl Target {
+    fn deployed(to: &Path, server: &ServerName) -> Self {
+        Self {
+            folder: to.join(server.as_str()),
+            base: to.to_owned(),
+            backups: format!("{BACKUPS}/{server}"),
+        }
+    }
+
+    fn network(network: &Network, server: &ServerName) -> Result<Self, Error> {
+        let files = layout::files_dir(server);
+        network.check_path(&files)?;
+        Ok(Self {
+            folder: network.path(&files),
+            base: network.root().to_owned(),
+            backups: format!("{files}/{BACKUPS}"),
+        })
+    }
+}
+
+/// Puts the world of `hash` in `target`, which must be stopped unless the
+/// report is a dry run.
+fn put(
+    server: &ServerName,
+    world: &World,
+    hash: &Sha256,
+    sources: &[&dyn Source],
+    target: &Target,
+    report: &mut Report,
+) -> Result<WorldData, Error> {
+    let name = &world.name;
+    let folder = &target.folder;
+    if !report.is_dry_run() {
+        check_stopped(server, folder)?;
+    }
+    let level = level_name(folder)?;
+    let places = places(world, &level);
     for place in &places {
-        check_path(&target, &place.rel)?;
+        check_path(folder, &place.rel)?;
     }
 
     let fetching = progress::task("Fetching", format!("world {name}"), None);
-    let obtained = obtain_world(&[source], hash);
+    let obtained = obtain_world(sources, hash);
     drop(fetching);
     let Some((zip, from)) = obtained.found else {
-        let why = match obtained.problems.as_slice() {
-            [] => format!("{} does not have it", source.name()),
-            problems => problems.join("; "),
+        let why = if obtained.problems.is_empty() {
+            let names: Vec<_> = sources.iter().map(|source| source.name()).collect();
+            match names.as_slice() {
+                [] => "there is nowhere to get it from".to_owned(),
+                [only] => format!("{only} does not have it"),
+                names => format!("none of these has it: {}", names.join(", ")),
+            }
+        } else {
+            obtained.problems.join("; ")
         };
         return Err(Error::invalid(
             format!("cannot get world {name}: {why}"),
-            format!("run mcnet upload world {name} on a machine that has it"),
+            format!(
+                "check the MCNET_BUCKET_ variables in the .env, or run mcnet upload world {name} on a machine that has it"
+            ),
         ));
     };
     let files = unpack(name, &zip, &places)?;
 
-    let mut report = Report::new("world install").dry_run(request.dry_run);
     let replaced = places
         .iter()
-        .any(|place| to_os_path(&target, &place.rel).exists());
+        .any(|place| to_os_path(folder, &place.rel).exists());
     let backup = replaced.then(|| {
-        let time = SystemTime::now();
-        format!("{BACKUPS}/{server}/{name}-{}", timestamp(time))
+        let time = timestamp(SystemTime::now());
+        format!("{}/{name}-{time}", target.backups)
     });
-    if !request.dry_run {
-        let backup = backup.as_ref().map(|rel| to_os_path(&request.to, rel));
-        let staging = target.join(format!(".mcnet-tmp-world-{}", std::process::id()));
+    if !report.is_dry_run() {
+        let backup = backup.as_ref().map(|rel| to_os_path(&target.base, rel));
+        let staging = folder.join(format!(".mcnet-tmp-world-{}", std::process::id()));
         let result = write_all(&staging, &files).and_then(|()| {
             // It may have started while the zip was on its way.
-            check_stopped(&server, &target)?;
-            swap(&target, &staging, backup.as_deref(), &places)
+            check_stopped(server, folder)?;
+            swap(folder, &staging, backup.as_deref(), &places)
         });
         let _ = std::fs::remove_dir_all(&staging);
         result?;
@@ -399,18 +474,133 @@ pub fn install(
                 plural(files.len(), "file")
             )),
     );
-    set_data(
-        &mut report,
-        &WorldData {
-            world: name.clone(),
-            sha256: hash.clone(),
-            files: files.len(),
-            bytes: zip.len() as u64,
-            backup,
-            server,
-        },
-    );
-    Ok(report)
+    Ok(WorldData {
+        world: name.clone(),
+        sha256: hash.clone(),
+        files: files.len(),
+        bytes: zip.len() as u64,
+        backup,
+        server: server.clone(),
+    })
+}
+
+/// Installs the uploaded worlds a server of the network does not have, and
+/// offers the ones that are another version. A world is asked about once per
+/// version, because playing in it changes its files and nothing tells that
+/// from building.
+pub(super) fn update_worlds(
+    network: &Network,
+    server: &ServerName,
+    sources: &[&dyn Source],
+    request: &SyncRequest,
+    confirm: &dyn Confirm,
+    installed: &mut Installed,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let recorded = network.load_worlds(server)?;
+    if recorded.worlds().is_empty() {
+        return Ok(());
+    }
+    let rules = network.load_world_rules(server)?;
+    let target = Target::network(network, server)?;
+    let level = level_name(&target.folder)?;
+    let mut checked = false;
+    for world in rules.worlds() {
+        let Some(hash) = recorded.worlds().get(&world.name) else {
+            continue;
+        };
+        let here = is_here(&target.folder, world, &level);
+        let known = installed.worlds.get(&world.name) == Some(hash);
+        if here && known {
+            continue;
+        }
+        let same = || {
+            let files = world_files(network, server, world)?;
+            Ok::<_, Error>(sha256(&pack(network, &files)?) == *hash)
+        };
+        // One that cannot be read whole is not the uploaded one.
+        if here && same().unwrap_or(false) {
+            installed.worlds.insert(world.name.clone(), hash.clone());
+            continue;
+        }
+        if !checked {
+            if !request.dry_run && !can_change(network, server, request.force, report)? {
+                return Ok(());
+            }
+            checked = true;
+        }
+        if here && !request.yes {
+            let answer = if request.dry_run {
+                Answer::CannotAsk
+            } else {
+                confirm.confirm(&offer(&world.name, &target))
+            };
+            if answer != Answer::Yes {
+                report.push(kept(server, &world.name, answer));
+                if answer == Answer::No {
+                    installed.worlds.insert(world.name.clone(), hash.clone());
+                }
+                continue;
+            }
+        }
+        match put(server, world, hash, sources, &target, report) {
+            Ok(_) => {
+                installed.worlds.insert(world.name.clone(), hash.clone());
+            }
+            Err(error) => {
+                let item = Item::error(Code::Failed, error.to_string()).server(server.clone());
+                report.push(match error.help() {
+                    Some(help) => item.help(help),
+                    None => item,
+                });
+            }
+        }
+    }
+    if request.dry_run {
+        return Ok(());
+    }
+    installed.save(network, server)
+}
+
+/// Whether the server has the world. Only its folders count: a plugin may
+/// write the other files before the world exists.
+fn is_here(folder: &Path, world: &World, level: &str) -> bool {
+    let in_world = world.world.len();
+    let places = places(world, level);
+    let main = if in_world == 0 {
+        &places[..]
+    } else {
+        &places[..in_world]
+    };
+    main.iter()
+        .any(|place| to_os_path(folder, &place.rel).exists())
+}
+
+fn offer(world: &WorldName, target: &Target) -> Prompt {
+    Prompt {
+        message: format!("replace world {world} with the one of the network"),
+        details: vec![
+            format!("world {world} here is not the one of the network"),
+            format!("it would move to {}/", target.backups),
+            "what was built here and not uploaded stays only there".to_owned(),
+        ],
+    }
+}
+
+fn kept(server: &ServerName, world: &WorldName, answer: Answer) -> Item {
+    let help = if answer == Answer::No {
+        format!(
+            "run mcnet world install {world} to take the network's, or mcnet upload world {world} to share this one"
+        )
+    } else {
+        "run mcnet fetch in a terminal to choose, or pass --yes to replace it".to_owned()
+    };
+    Item::warning(
+        Code::FileOutdated,
+        format!("world {world} is not the one of the network, so it was kept"),
+    )
+    .server(server.clone())
+    .help(help)
 }
 
 fn check_stopped(server: &ServerName, target: &Path) -> Result<(), Error> {

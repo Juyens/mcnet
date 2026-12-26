@@ -77,7 +77,11 @@ pub enum Command {
     /// Regenerate or explain the rules of a server
     #[command(subcommand)]
     Rules(RulesCommand),
-    /// Start a server with its secrets filled in from the .env
+    /// Bring a server up to date and start it with its secrets filled in from
+    /// the .env
+    ///
+    /// Does what mcnet fetch does first: puts in place the jars, bucket files
+    /// and worlds that are missing or out of date.
     Run(RunArgs),
     /// Upload the jars without a url and the bucket files the bucket does not
     /// have
@@ -90,13 +94,20 @@ pub enum Command {
         #[command(flatten)]
         options: UploadOptions,
     },
-    /// Put in place the jars and bucket files that are missing or out of date
+    /// Put in place the jars, bucket files and worlds that are missing or out
+    /// of date
+    ///
+    /// Asks before replacing a world. The plugins that left the network are
+    /// moved to plugins/.old.
     Fetch {
         #[command(flatten)]
         servers: ServerSelection,
         /// Write even when a world's session.lock is held
         #[arg(long)]
         force: bool,
+        /// Replace the worlds that are out of date without asking
+        #[arg(long)]
+        yes: bool,
     },
     /// See, list or clean up the bucket
     #[command(subcommand)]
@@ -333,14 +344,15 @@ pub struct UploadOptions {
 pub enum WorldCommand {
     /// Replace a world of a stopped server with the uploaded one
     ///
-    /// The world that was there is moved to .world-backups in the folder of
-    /// --to.
+    /// The world that was there is moved to .world-backups, in the folder of
+    /// --to or in the server's files/ folder.
     Install {
         /// The name of the world in world.rules.json
         name: WorldName,
         /// The folder that has one folder per server, as in mcnet deploy
+        /// [default: the servers of the network]
         #[arg(long, value_name = "FOLDER")]
-        to: PathBuf,
+        to: Option<PathBuf>,
         /// The server [default: the only one that declares the world]
         #[arg(long, value_name = "SERVER")]
         server: Option<ServerName>,
@@ -376,17 +388,19 @@ pub enum BucketCommand {
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// The server to start
+    /// The server to start [default: the only one of the network]
     #[arg(long, value_name = "NAME")]
-    pub server: ServerName,
-    /// Start even when pinned files are missing or differ from their pin
+    pub server: Option<ServerName>,
+    /// Start with the files that are here, without fetching any
     #[arg(long)]
     pub allow_missing: bool,
     /// Start even when a world's session.lock is held
     #[arg(long)]
     pub force: bool,
     /// The command that starts the server, run in its files/ folder
-    #[arg(last = true, required = true, value_name = "COMMAND")]
+    /// [default: its run.bat or start.bat on Windows, and its run.sh or
+    /// start.sh elsewhere]
+    #[arg(last = true, value_name = "COMMAND")]
     pub command: Vec<String>,
 }
 

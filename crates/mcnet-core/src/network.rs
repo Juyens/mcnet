@@ -26,6 +26,15 @@ pub const MARKER: &str = "schema/server.schema.json";
 /// one that is out of date, and never goes to Git.
 pub const SYNCED: &str = ".mcnet-synced.json";
 
+/// The file in `files/` with the plugin jars and worlds mcnet put there. It
+/// never goes to Git.
+pub const INSTALLED: &str = ".mcnet-installed.json";
+
+/// Where the worlds that an install replaces go: next to the servers of a
+/// deploy, or in the `files/` of a server of the network. It is not a valid
+/// server name.
+pub const WORLD_BACKUPS: &str = ".world-backups";
+
 /// Paths of a network, relative to its root.
 pub mod layout {
     use crate::model::{PluginName, ServerName};
@@ -50,6 +59,10 @@ pub mod layout {
 
     pub fn synced_file(server: &ServerName) -> String {
         format!("{}/{server}/files/{}", super::SERVERS, super::SYNCED)
+    }
+
+    pub fn installed_file(server: &ServerName) -> String {
+        format!("{}/{server}/files/{}", super::SERVERS, super::INSTALLED)
     }
 
     /// The folder with the server's own files, the root of every rule.
@@ -363,7 +376,7 @@ pub fn is_reserved(path: &str) -> bool {
 
 /// Whether a lowercase file name is one mcnet writes for itself.
 pub(crate) fn is_internal(name: &str) -> bool {
-    name == SYNCED || name.starts_with(".mcnet-tmp-")
+    name == SYNCED || name == INSTALLED || name == WORLD_BACKUPS || name.starts_with(".mcnet-tmp-")
 }
 
 /// Whether the file name ends in `.jar`, in any case.
@@ -546,6 +559,8 @@ mod tests {
             ".env",
             "a/.env",
             ".mcnet-tmp-1",
+            ".mcnet-installed.json",
+            ".world-backups/hub-1/world/a.mca",
             ".git/config",
         ] {
             assert!(is_reserved(path), "{path}");

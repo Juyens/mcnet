@@ -580,13 +580,30 @@ fn bucket_files_travel_between_clones() {
     git(temp.path(), &["clone", "--quiet", "network", "clone"]);
     let clone = temp.path().join("clone");
     std::fs::write(clone.join(".env"), &env).unwrap();
-    let (code, _, stderr) = mcnet_all(&clone, &["run", "--server", "lobby", "--", "echo"]);
+    // The start script needs both, so run has to bring them first.
+    let (script, text) = if cfg!(windows) {
+        (
+            "run.bat",
+            "@echo off\r\ntype paper.jar models\\demon.bbmodel\r\n",
+        )
+    } else {
+        ("run.sh", "cat paper.jar models/demon.bbmodel\n")
+    };
+    let script = clone.join("servers/lobby/files").join(script);
+    let (code, _, stderr) = mcnet_all(&clone, &["run"]);
     assert_eq!(code, 1);
-    assert!(stderr.contains("jar-missing"), "{stderr}");
-    assert!(stderr.contains("file-missing"), "{stderr}");
-    assert!(stderr.contains("run mcnet fetch"), "{stderr}");
-    let (code, _, stderr) = mcnet_all(&clone, &["fetch"]);
+    assert!(stderr.contains("start."), "{stderr}");
+    std::fs::remove_file(clone.join(model)).unwrap();
+    std::fs::write(&script, text).unwrap();
+    let (code, stdout, stderr) = mcnet_all(&clone, &["run"]);
     assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("a purchased model"), "{stdout} {stderr}");
+    assert!(stderr.contains(&format!("Fetched {model}")), "{stderr}");
+    let (code, stdout, _) = mcnet_all(&clone, &["--json", "run"]);
+    assert_eq!(code, 0);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["data"]["server"], "lobby");
+    std::fs::remove_file(script).unwrap();
     assert_eq!(
         std::fs::read(clone.join(model)).unwrap(),
         b"a purchased model"

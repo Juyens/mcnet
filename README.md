@@ -46,15 +46,15 @@ mcnet deploy . --server old-survival --to /srv/minecraft
 | `plugin remove <name>` | Removes a plugin and the files its rules own, after confirmation. |
 | `rules sync` | Regenerates each server's `.gitignore` from its rules. |
 | `rules explain <path>` | Says which rule decides a file and why. |
-| `run --server <name> -- <command>` | Runs a server with its secrets filled in, then puts the placeholders back. |
+| `run` | Brings a server up to date as `fetch` does and runs it with its secrets filled in, then puts the placeholders back. |
 | `upload` | Uploads the pinned jars without a url and the files of `bucket` rules. |
 | `upload plugins` | Uploads only the jars; with `--all`, also those with a url. |
 | `upload world <name>` | Uploads a world of `world.rules.json` as a zip, with the server stopped. |
-| `fetch` | Puts in place the pinned files and bucket files that are missing or out of date. |
+| `fetch` | Puts in place the pinned files, bucket files and worlds that are missing or out of date. |
 | `bucket list [folder]` | Shows what the bucket holds, with each folder of files in one line. |
 | `bucket status` | Shows the bucket, whether it can be read, written and cleaned up, and what the network does not use. |
 | `bucket prune` | Deletes from the bucket what no server uses, after confirmation. |
-| `world install <name>` | Replaces a world of a stopped server in `--to <folder>` with the uploaded one, and keeps the previous one. |
+| `world install <name>` | Replaces a world of a stopped server with the uploaded one, and keeps the previous one. |
 | `deploy <folder or git-url>` | Builds servers for production in `--to <folder>`. |
 | `validate` | Checks the network without changing it: rules, sources of jars, jars and Git. |
 | `upgrade` | Replaces mcnet itself with the latest release. |

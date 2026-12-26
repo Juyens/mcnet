@@ -3,6 +3,7 @@
 pub mod bucket;
 pub mod deploy;
 pub mod init;
+mod installed;
 pub mod listing;
 pub mod newer;
 pub mod plugin;
@@ -10,6 +11,7 @@ pub mod rules;
 pub mod run;
 pub mod server;
 mod stored;
+pub mod sync;
 pub mod upgrade;
 pub mod validate;
 pub mod world;
